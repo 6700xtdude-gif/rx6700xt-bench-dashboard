@@ -5,11 +5,17 @@ const os = require("node:os");
 const { spawn } = require("node:child_process");
 
 const PORT = Number(process.env.PORT) || 6700;
-const MODELS_DIR = "C:\\models";
-const LLAMA_EXE = "C:\\llama.cpp\\llama.exe";
-const PRESET_PATH = "C:\\Users\\6700XT\\.gemini\\antigravity\\scratch\\endo\\SCRIPTS\\llama_router_presets.ini";
-const PI_LAUNCHER = "C:\\Users\\6700XT\\.pi\\agent\\bin\\pi-launcher.js";
-const PI_PS1 = "C:\\Users\\6700XT\\.pi\\agent\\bin\\pi.ps1";
+const MODELS_DIR = process.env.MODELS_DIR || "C:\\models";
+const LLAMA_EXE = process.env.LLAMA_EXE || "C:\\llama.cpp\\llama.exe";
+const PRESET_PATH =
+  process.env.LLAMA_PRESET_PATH ||
+  path.join(os.homedir(), ".gemini", "antigravity", "scratch", "endo", "SCRIPTS", "llama_router_presets.ini");
+const PI_LAUNCHER =
+  process.env.PI_LAUNCHER ||
+  path.join(os.homedir(), ".pi", "agent", "bin", "pi-launcher.js");
+const PI_PS1 =
+  process.env.PI_PS1 ||
+  path.join(os.homedir(), ".pi", "agent", "bin", "pi.ps1");
 
 const DATA_DIR = path.join(__dirname, "data");
 const PUBLIC_DIR = path.join(__dirname, "public");
