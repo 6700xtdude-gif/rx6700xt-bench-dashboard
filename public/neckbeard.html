@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RX 6700 XT // Matrix LLM Benchmark Terminal</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+    :root {
+      --bg: #030804;
+      --pane: #050d06;
+      --border: #134220;
+      --green-bright: #00ff41;
+      --green-main: #4ade80;
+      --green-dim: #2ea043;
+      --green-muted: #144d23;
+      --amber: #ffb000;
+      --red: #ff4a4a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--green-main);
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    body {
+      background-image: repeating-linear-gradient(
+        0deg,
+        rgba(0, 255, 65, 0.018) 0px,
+        rgba(0, 255, 65, 0.018) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+    }
+    .pane {
+      background-color: var(--pane);
+      border: 1px solid var(--border);
+    }
+    .text-matrix { color: var(--green-bright); }
+    .text-main { color: var(--green-main); }
+    .text-dim { color: var(--green-dim); }
+    .text-amber { color: var(--amber); }
+    .text-fail { color: var(--red); }
+    .border-matrix { border-color: var(--border); }
+
+    .fkey-item {
+      cursor: pointer;
+      user-select: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .fkey-item:hover .fkey-label {
+      color: var(--green-bright);
+      text-decoration: underline;
+    }
+    .fkey-badge {
+      background-color: var(--green-dim);
+      color: #020602;
+      font-weight: 700;
+      padding: 0 4px;
+      font-size: 11px;
+      line-height: 16px;
+    }
+    .fkey-item:hover .fkey-badge {
+      background-color: var(--green-bright);
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #030804; }
+    ::-webkit-scrollbar-thumb { background: #134220; }
+    ::-webkit-scrollbar-thumb:hover { background: #1d6f32; }
+  </style>
+</head>
+<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col text-[12px] leading-snug selection:bg-emerald-900 selection:text-emerald-200">
+  <input id="importJsonInput" type="file" accept=".json" class="hidden" />
+
+  <!-- MAIN SINGLE-PAGE TERMINAL WORKSPACE -->
+  <div class="flex-1 min-h-0 flex flex-col p-1.5 gap-1.5">
+
+    <!-- TOP PANE: amdtop / nvtop-style Hardware & Telemetry Monitor -->
+    <section class="pane p-2 flex flex-col gap-1.5 shrink-0">
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 text-[11px] border-b border-matrix pb-1">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+          <span class="text-matrix font-bold">Device 0 [AMD Radeon RX 6700 XT · gfx1031]</span>
+          <span class="text-dim">PCIe <span class="text-main">GEN 4 x16</span></span>
+          <span class="text-dim">GPU <span id="topClk" class="text-main">0MHz</span></span>
+          <span class="text-dim">MEM <span id="topMemClk" class="text-main">0MHz</span></span>
+          <span class="text-dim">TEMP <span id="topTemp" class="text-main">--°C</span></span>
+          <span class="text-dim">PWR <span id="topPwr" class="text-main">--W / 230W</span></span>
+          <span class="text-dim">INF-CACHE <span class="text-main">96MB</span></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-[11px]">
+          <button id="routerBadge" type="button" class="text-amber hover:underline cursor-pointer" title="Click to start llama.cpp router">ROUTER:CHECKING</button>
+          <span id="runStateBadge" class="text-matrix">● CONNECTING</span>
+          <a href="/troglodyte" class="text-dim hover:text-[#00ff41] hover:underline">[TROGLODYTE]</a>
+          <span id="topClock" class="text-dim">00:00:00</span>
+        </div>
+      </div>
+
+      <!-- ASCII utilization bars -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-0.5 text-[11px]">
+        <div class="flex items-center gap-2">
+          <span class="text-dim w-10 shrink-0">GPU0</span>
+          <span id="asciiGpuBar" class="text-matrix tracking-tighter flex-1 overflow-hidden whitespace-nowrap">[                                  ]</span>
+          <span id="asciiGpuPct" class="text-matrix w-10 text-right shrink-0">0%</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-dim w-10 shrink-0">VRAM</span>
+          <span id="asciiVramBar" class="text-main tracking-tighter flex-1 overflow-hidden whitespace-nowrap">[                                  ]</span>
+          <span id="asciiVramTxt" class="text-main w-32 text-right shrink-0">0.0/12.0 GiB</span>
+        </div>
+      </div>
+
+      <!-- Stepped GPU% / VRAM% Timeline + Compact Process Row -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-2 items-stretch">
+        <div class="lg:col-span-8 relative h-24 border border-matrix bg-[#020603] px-1 pt-1">
+          <div class="absolute top-1 right-2 z-10 flex items-center gap-3 text-[10px] pointer-events-none bg-[#020603]/80 px-1">
+            <span class="text-matrix">━ GPU0 %</span>
+            <span class="text-amber">━ VRAM %</span>
+          </div>
+          <canvas id="gpuTimelineChart"></canvas>
+        </div>
+
+        <div class="lg:col-span-4 border border-matrix bg-[#020603] overflow-hidden flex flex-col justify-between text-[11px]">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-[#0e3418] text-[#00ff41] text-[10px]">
+                <th class="px-1.5 py-0.5 font-semibold">PID</th>
+                <th class="px-1.5 py-0.5 font-semibold">PROCESS</th>
+                <th class="px-1.5 py-0.5 font-semibold text-right">GPU</th>
+                <th class="px-1.5 py-0.5 font-semibold text-right">VRAM</th>
+                <th class="px-1.5 py-0.5 font-semibold text-right">HOST</th>
+              </tr>
+            </thead>
+            <tbody id="procTableBody" class="divide-y divide-[#0c2913]"></tbody>
+          </table>
+          <div class="px-1.5 py-0.5 text-[10px] text-dim border-t border-matrix flex justify-between gap-2">
+            <span id="activeConfigLine" class="truncate">CFG: scanning C:\models...</span>
+            <span id="vramGuardLabel" class="text-main shrink-0">GUARD:ON</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BOTTOM SPLIT: Left (Speed/Capacity + Runs) | Right (Engine Server Log + Pi Agent) -->
+    <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-1.5">
+
+      <!-- LEFT COLUMN (6 cols) -->
+      <div class="lg:col-span-6 min-h-0 flex flex-col gap-1.5">
+
+        <!-- SPEED & CAPACITY SECTION -->
+        <section class="pane p-2.5 flex flex-col gap-2 shrink-0">
+          <div class="flex items-center justify-between text-[11px] border-b border-matrix pb-1">
+            <span class="text-matrix font-semibold truncate">── speed &amp; capacity · <span id="inspectTitle">LIVE HARDWARE BASELINE</span> ──</span>
+            <span id="vramCeilingState" class="text-matrix shrink-0 ml-2">12.0 GiB GDDR6</span>
+          </div>
+
+          <!-- 4-Column Speed Readout -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="border border-matrix bg-[#020603] px-2 py-1.5">
+              <div class="text-[10px] text-dim">DECODE (tg)</div>
+              <div class="text-[18px] font-bold text-matrix leading-tight"><span id="capTg">0.0</span> <span class="text-[11px] font-normal text-main">tok/s</span></div>
+            </div>
+            <div class="border border-matrix bg-[#020603] px-2 py-1.5">
+              <div class="text-[10px] text-dim">PREFILL (pp)</div>
+              <div class="text-[18px] font-bold text-matrix leading-tight"><span id="capPp">0</span> <span class="text-[11px] font-normal text-main">tok/s</span></div>
+            </div>
+            <div class="border border-matrix bg-[#020603] px-2 py-1.5">
+              <div class="text-[10px] text-dim">TTFT LATENCY</div>
+              <div class="text-[18px] font-bold text-main leading-tight"><span id="capTtft">0</span> <span class="text-[10px] font-normal text-dim">ms</span></div>
+            </div>
+            <div class="border border-matrix bg-[#020603] px-2 py-1.5">
+              <div class="text-[10px] text-dim">LOAD / STATE</div>
+              <div class="text-[14px] font-bold text-main leading-tight mt-0.5"><span id="capLoad">0.0s</span> <span id="capState" class="text-[10px] font-normal text-dim">idle</span></div>
+            </div>
+          </div>
+
+          <!-- Capacity Bars -->
+          <div class="space-y-1.5 text-[11px]">
+            <div>
+              <div class="flex justify-between mb-0.5">
+                <span class="text-dim">VRAM ALLOCATION (OS + WEIGHTS + KV CACHE)</span>
+                <span id="capVramDetail" class="text-main">0.6 + 0.0 + 0.0 = 0.6 / 12.0 GiB</span>
+              </div>
+              <div class="relative h-2.5 w-full bg-[#020603] border border-matrix flex overflow-hidden">
+                <div id="barOs" class="h-full bg-[#165224]" style="width: 5%"></div>
+                <div id="barWeights" class="h-full bg-[#00ff41]" style="width: 0%"></div>
+                <div id="barKv" class="h-full bg-[#10b981]" style="width: 0%"></div>
+                <div class="absolute top-0 bottom-0 border-r border-dashed border-[#ffb000]" style="left: 95.8%" title="11.5 GiB ceiling"></div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
+              <div class="flex items-center justify-between border border-matrix bg-[#020603] px-2 py-1">
+                <span class="text-dim">SLOTS / CTX</span>
+                <span id="capSlots" class="text-main">0/1 busy · 0 / 32,768 tok</span>
+              </div>
+              <div class="flex items-center justify-between border border-matrix bg-[#020603] px-2 py-1">
+                <span class="text-dim">RAM SPILLOVER</span>
+                <span id="capSpill" class="text-matrix">0.0 GiB (idle)</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- BENCHMARK RUNS LOG TABLE -->
+        <section class="pane p-2.5 flex-1 min-h-0 flex flex-col">
+          <div class="flex items-center justify-between text-[11px] border-b border-matrix pb-1 mb-1.5 shrink-0">
+            <span class="text-matrix font-semibold">── benchmark runs · click row to inspect · click eval to toggle ──</span>
+            <span id="runCountLabel" class="text-dim">0 runs</span>
+          </div>
+
+          <div class="flex-1 min-h-0 overflow-auto">
+            <table class="w-full text-left border-collapse text-[11px]">
+              <thead class="sticky top-0 bg-[#050d06] border-b border-matrix text-dim text-[10px]">
+                <tr>
+                  <th class="py-1 pr-2 cursor-pointer hover:text-[#00ff41]" data-sort="model">MODEL</th>
+                  <th class="py-1 px-1.5 cursor-pointer hover:text-[#00ff41]" data-sort="engine">ENGINE</th>
+                  <th class="py-1 px-1.5">Q/CTX</th>
+                  <th class="py-1 px-1.5 text-right cursor-pointer hover:text-[#00ff41]" data-sort="pp">PP t/s</th>
+                  <th class="py-1 px-1.5 text-right cursor-pointer hover:text-[#00ff41]" data-sort="tg">TG t/s</th>
+                  <th class="py-1 px-1.5 text-right cursor-pointer hover:text-[#00ff41]" data-sort="vramPeak">VRAM</th>
+                  <th class="py-1 px-1.5 text-right cursor-pointer hover:text-[#00ff41]" data-sort="ramSpill">SPILL</th>
+                  <th class="py-1 pl-1.5 text-center">EVAL</th>
+                </tr>
+              </thead>
+              <tbody id="runsTableBody" class="divide-y divide-[#0c2913]"></tbody>
+            </table>
+          </div>
+          <div id="selectedRunNote" class="pt-1.5 mt-1 border-t border-matrix text-[11px] text-dim truncate shrink-0">
+            NOTE: Press F5 or type /run to benchmark a live model in C:\models.
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN (6 cols): Engine Server Log + Pi Agent Interaction -->
+      <div class="lg:col-span-6 min-h-0 flex flex-col gap-1.5">
+
+        <!-- ENGINE SERVER LOG -->
+        <section class="pane p-2.5 flex flex-col h-44 lg:h-[38%] min-h-[140px] shrink-0">
+          <div class="flex items-center justify-between text-[11px] border-b border-matrix pb-1 mb-1 shrink-0">
+            <span class="text-matrix font-semibold">── engine server log · <span id="logEngineName">llama-server</span> ──</span>
+            <span id="logLiveTps" class="text-main">tg = 0.00 t/s · tg_3s = 0.00 t/s</span>
+          </div>
+          <div id="serverLogOutput" class="flex-1 min-h-0 overflow-y-auto space-y-0.5 text-[11px] leading-tight pr-1"></div>
+        </section>
+
+        <!-- PI AGENT INTERACTION SECTION -->
+        <section class="pane p-2.5 flex-1 min-h-[200px] flex flex-col">
+          <div class="flex items-center justify-between text-[11px] border-b border-matrix pb-1 mb-1.5 shrink-0">
+            <span class="text-matrix font-semibold">── pi agent 1.5.2 · benchmark co-pilot ──</span>
+            <span id="piStatus" class="text-dim">ready · /help for commands</span>
+          </div>
+
+          <div id="piTranscript" class="flex-1 min-h-0 overflow-y-auto space-y-2 text-[11px] leading-relaxed pr-1 mb-2"></div>
+
+          <form id="piForm" class="shrink-0 flex items-center bg-[#0d3316] border border-[#00ff41]/50 px-2 py-1">
+            <span class="text-matrix font-bold mr-1.5 select-none">&gt;</span>
+            <input
+              id="piInput"
+              type="text"
+              autocomplete="off"
+              placeholder="ask pi agent 1.5.2 or run /run, /router, /model, /engine, /unload, /note ..."
+              class="flex-1 bg-transparent text-[#00ff41] placeholder-[#257a3b] text-[11px] focus:outline-none"
+            />
+            <span class="text-[10px] text-dim ml-2 hidden sm:inline">Enter ↵</span>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM TMUX / NVTOP FUNCTION KEY STRIP -->
+  <footer class="bg-[#020603] border-t border-matrix px-2 py-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] shrink-0">
+    <div class="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+      <span class="fkey-item" data-action="cycle-model"><span class="fkey-badge">F2</span><span class="fkey-label text-main">Model:<span id="fkModel" class="text-matrix">--</span></span></span>
+      <span class="fkey-item" data-action="cycle-quant"><span class="fkey-badge">F3</span><span class="fkey-label text-main">Quant:<span id="fkQuant" class="text-matrix">AUTO</span></span></span>
+      <span class="fkey-item" data-action="cycle-engine"><span class="fkey-badge">F4</span><span class="fkey-label text-main">Engine:<span id="fkEngine" class="text-matrix">Vulkan</span></span></span>
+      <span class="fkey-item" data-action="run-bench"><span class="fkey-badge">F5</span><span class="fkey-label text-matrix font-semibold">Run Bench</span></span>
+      <span class="fkey-item" data-action="unload-vram"><span class="fkey-badge">F6</span><span class="fkey-label text-main">Unload VRAM</span></span>
+      <span class="fkey-item" data-action="cycle-ctx"><span class="fkey-badge">F7</span><span class="fkey-label text-main">Ctx:<span id="fkCtx" class="text-matrix">32K</span></span></span>
+      <span class="fkey-item" data-action="toggle-guard"><span class="fkey-badge">F8</span><span class="fkey-label text-main">Guard:<span id="fkGuard" class="text-matrix">ON</span></span></span>
+      <span class="fkey-item" data-action="export-csv"><span class="fkey-badge">F9</span><span class="fkey-label text-main">Export CSV</span></span>
+      <span class="fkey-item" data-action="import-json"><span class="fkey-badge">F10</span><span class="fkey-label text-main">Import JSON</span></span>
+    </div>
+    <span class="text-[10px] text-dim hidden xl:inline">keys F2-F10 or click · type /help in pi agent</span>
+  </footer>
+
+  <script>
+    const VRAM_TOTAL_GB = 12.0;
+    const QUANTS = ['AUTO', 'Q4_K_M', 'Q6_K', 'Q8_0'];
+    const CTXS = [2048, 4096, 8192, 16384, 32768];
+    const ENGINES = [
+      { name: 'llama.cpp Vulkan', short: 'Vulkan', proc: 'llama-server' },
+      { name: 'llama.cpp ROCm', short: 'ROCm', proc: 'llama-server' },
+      { name: 'Strata', short: 'Strata', proc: 'strata-runner' },
+      { name: 'Strata-HotRod', short: 'HotRod', proc: 'strata-hotrod' },
+      { name: 'PROMETHEVS', short: 'PROMETHEVS', proc: 'v41_serve2_BF' }
+    ];
+
+    let models = [];
+    let runs = [];
+    let selectedRunId = null;
+    let modelIdx = 0;
+    let quantIdx = 0;
+    let ctxIdx = 4; // 32768
+    let engineIdx = 0;
+    let vramGuard = true;
+    let sortKey = 'tg';
+    let sortDir = 'desc';
+    let isRunning = false;
+    let piBusy = false;
+    let gpuChart = null;
+    let gpuHistory = new Array(24).fill(0);
+    let vramHistory = new Array(24).fill(5);
+    let liveHw = {
+      vramUsedGb: 0.6, sharedGb: 0, gpuUtil: 0, gfxClk: 0, memClk: 0,
+      gpuTemp: 0, hotspotTemp: 0, boardPower: 0, processes: [], telemetryLive: false
+    };
+    let routerStatus = { online: false, url: null, loadedModelIds: [] };
+
+    function nowStamp() {
+      return new Date().toTimeString().slice(0, 8);
+    }
+
+    function makeAsciiBar(pct, width = 34) {
+      const clamped = Math.max(0, Math.min(100, pct));
+      const filled = Math.round((clamped / 100) * width);
+      return '[' + '|'.repeat(filled) + ' '.repeat(width - filled) + ']';
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function getSelectedModel() {
+      return models.length ? models[modelIdx % models.length] : null;
+    }
+
+    function appendServerLog(line, tone = 'main') {
+      const box = document.getElementById('serverLogOutput');
+      const div = document.createElement('div');
+      const cls = tone === 'bright' ? 'text-matrix' : tone === 'amber' ? 'text-amber' : tone === 'dim' ? 'text-dim' : 'text-main';
+      div.className = cls + ' whitespace-pre-wrap break-all';
+      div.textContent = line;
+      box.appendChild(div);
+      while (box.children.length > 100) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+
+      const m = String(line).match(/tg = ([\d.]+) t\/s,\s*tg_3s = ([\d.]+) t\/s/);
+      if (m) {
+        document.getElementById('logLiveTps').textContent = `tg = ${m[1]} t/s · tg_3s = ${m[2]} t/s`;
+      }
+    }
+
+    function appendPiMsg(sender, text, tone = 'main') {
+      const box = document.getElementById('piTranscript');
+      const wrap = document.createElement('div');
+      if (sender === 'user') {
+        wrap.innerHTML = `<span class="text-matrix font-bold">&gt; you:</span> <span class="text-matrix">${escapeHtml(text)}</span>`;
+      } else {
+        const cls = tone === 'amber' ? 'text-amber' : 'text-main';
+        wrap.innerHTML = `<div class="text-dim text-[10px]">[${nowStamp()}] pi-agent</div><div class="${cls} whitespace-pre-wrap">${escapeHtml(text)}</div>`;
+      }
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderConfigStrip() {
+      const m = getSelectedModel();
+      const qRaw = QUANTS[quantIdx];
+      const qDisplay = qRaw === 'AUTO' ? (m ? m.quant : 'AUTO') : qRaw;
+      const c = CTXS[ctxIdx];
+      const e = ENGINES[engineIdx];
+
+      document.getElementById('fkModel').textContent = m ? m.id.slice(0, 18) : 'none';
+      document.getElementById('fkQuant').textContent = qDisplay;
+      document.getElementById('fkEngine').textContent = e.short;
+      document.getElementById('fkCtx').textContent = (c / 1024) + 'K';
+      document.getElementById('fkGuard').textContent = vramGuard ? 'ON' : 'OFF';
+      document.getElementById('vramGuardLabel').textContent = 'GUARD:' + (vramGuard ? 'ON' : 'OFF');
+      document.getElementById('activeConfigLine').textContent = m
+        ? `CFG: ${m.name} (${m.sizeGb}G) · ${qDisplay} · ${c / 1024}K · ${e.name}`
+        : `CFG: no GGUFs in C:\\models · ${e.name}`;
+    }
+
+    function renderRouterAndState() {
+      const rb = document.getElementById('routerBadge');
+      if (routerStatus.online) {
+        const loadedTxt = routerStatus.loadedModelIds?.length ? ` (${routerStatus.loadedModelIds[0]})` : '';
+        rb.textContent = `ROUTER:ON${loadedTxt}`;
+        rb.className = 'text-matrix cursor-pointer';
+        rb.title = `Connected to ${routerStatus.url}`;
+      } else {
+        rb.textContent = 'ROUTER:OFF [click to start]';
+        rb.className = 'text-amber hover:underline cursor-pointer';
+        rb.title = 'Click to start llama.exe serve on port 9931';
+      }
+
+      const badge = document.getElementById('runStateBadge');
+      if (!isRunning) {
+        badge.textContent = liveHw.telemetryLive ? '● LIVE · RX 6700 XT' : '● WAITING TELEMETRY';
+        badge.className = liveHw.telemetryLive ? 'text-matrix' : 'text-amber';
+      }
+    }
+
+    function renderLiveHardwarePane() {
+      const hw = liveHw;
+      const tempVal = hw.hotspotTemp > 0 ? hw.hotspotTemp : hw.gpuTemp;
+      document.getElementById('topClk').textContent = `${hw.gfxClk || 0}MHz`;
+      document.getElementById('topMemClk').textContent = `${hw.memClk || 0}MHz`;
+      document.getElementById('topTemp').textContent = tempVal > 0 ? `${tempVal}°C` : '--°C';
+      document.getElementById('topPwr').textContent = `${hw.boardPower || 0}W / 230W`;
+
+      const vramPct = Math.min(100, Math.round(((hw.vramUsedGb || 0) / VRAM_TOTAL_GB) * 100));
+      document.getElementById('asciiGpuBar').textContent = makeAsciiBar(hw.gpuUtil || 0);
+      document.getElementById('asciiGpuPct').textContent = `${Math.round(hw.gpuUtil || 0)}%`;
+      document.getElementById('asciiVramBar').textContent = makeAsciiBar(vramPct);
+      document.getElementById('asciiVramTxt').textContent = `${(hw.vramUsedGb || 0).toFixed(1)}/12.0 GiB`;
+
+      const procs = Array.isArray(hw.processes) ? hw.processes : [];
+      const tbody = document.getElementById('procTableBody');
+      if (!procs.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="px-1.5 py-1 text-dim">sampling GPU processes...</td></tr>';
+      } else {
+        tbody.innerHTML = procs.slice(0, 4).map(p => {
+          const isEngine = /llama|v41|strata/i.test(String(p.name || ''));
+          return `
+            <tr class="${isEngine ? 'text-matrix font-semibold' : 'text-dim'}">
+              <td class="px-1.5 py-0.5">${p.pid}</td>
+              <td class="px-1.5 py-0.5 truncate max-w-[110px]">${escapeHtml(p.name)}</td>
+              <td class="px-1.5 py-0.5 text-right">${isEngine ? Math.round(hw.gpuUtil || 0) + '%' : '—'}</td>
+              <td class="px-1.5 py-0.5 text-right">${p.vramMB || 0}MiB</td>
+              <td class="px-1.5 py-0.5 text-right">${p.hostMB || 0}MiB</td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      if (gpuChart) {
+        gpuChart.data.datasets[0].data = gpuHistory;
+        gpuChart.data.datasets[1].data = vramHistory;
+        gpuChart.update();
+      }
+      renderRouterAndState();
+    }
+
+    function renderCapacityFromRun(run) {
+      if (!run) {
+        const osGb = Math.min(VRAM_TOTAL_GB, liveHw.vramUsedGb || 0.6);
+        document.getElementById('inspectTitle').textContent = 'LIVE HARDWARE BASELINE (IDLE)';
+        const ceil = document.getElementById('vramCeilingState');
+        ceil.textContent = `${Math.max(0, VRAM_TOTAL_GB - osGb).toFixed(1)} GiB FREE`;
+        ceil.className = 'text-dim';
+
+        document.getElementById('capTg').textContent = '0.0';
+        document.getElementById('capPp').textContent = '0';
+        document.getElementById('capTtft').textContent = '0';
+        document.getElementById('capLoad').textContent = '0.0s';
+        document.getElementById('capState').textContent = 'idle';
+        document.getElementById('capVramDetail').textContent = `${osGb.toFixed(1)} + 0.0 + 0.0 = ${osGb.toFixed(1)} / 12.0 GiB`;
+        document.getElementById('barOs').style.width = ((osGb / VRAM_TOTAL_GB) * 100).toFixed(1) + '%';
+        document.getElementById('barWeights').style.width = '0%';
+        document.getElementById('barKv').style.width = '0%';
+        document.getElementById('capSlots').textContent = `${routerStatus.loadedModelIds?.length ? '1/1 busy' : '0/1 idle'} · 0 / ${(CTXS[ctxIdx]).toLocaleString()} tok`;
+        const spill = liveHw.sharedGb || 0;
+        document.getElementById('capSpill').textContent = `${spill.toFixed(1)} GiB (${spill > 0.2 ? 'shared' : 'idle'})`;
+        document.getElementById('capSpill').className = spill > 0.2 ? 'text-amber' : 'text-dim';
+        document.getElementById('selectedRunNote').textContent = 'NOTE: Press F5 or type /run to benchmark a local model in C:\\models.';
+        return;
+      }
+
+      document.getElementById('inspectTitle').textContent = `${run.model} (${run.quant} · ${run.engine})`;
+      const ceil = document.getElementById('vramCeilingState');
+      if (run.ramSpill > 0.1) {
+        ceil.textContent = `RAM SPILLOVER +${run.ramSpill.toFixed(1)} GiB`;
+        ceil.className = 'text-amber font-semibold';
+      } else if (run.vramPeak >= 11.5) {
+        ceil.textContent = 'NEAR 11.5G CEILING';
+        ceil.className = 'text-amber font-semibold';
+      } else {
+        ceil.textContent = 'FITS IN 12G VRAM';
+        ceil.className = 'text-matrix';
+      }
+
+      document.getElementById('capTg').textContent = Number(run.tg || 0).toFixed(1);
+      document.getElementById('capPp').textContent = Math.round(run.pp || 0).toLocaleString();
+      document.getElementById('capTtft').textContent = Math.round(run.ttft || 0);
+      document.getElementById('capLoad').textContent = Number(run.loadSec || 0).toFixed(1) + 's';
+      document.getElementById('capState').textContent = run.loadState || 'cold';
+
+      const kvClamped = Math.min(run.kvGb || 0, VRAM_TOTAL_GB);
+      const weightsInVram = Math.min(run.weightsGb || 0, Math.max(0, run.vramPeak - kvClamped));
+      const osGb = Math.max(0.2, Number((run.vramPeak - weightsInVram - kvClamped).toFixed(1)));
+      document.getElementById('capVramDetail').textContent = `${osGb.toFixed(1)} + ${weightsInVram.toFixed(1)} + ${kvClamped.toFixed(1)} = ${run.vramPeak.toFixed(1)} / 12.0 GiB`;
+      document.getElementById('barOs').style.width = ((osGb / VRAM_TOTAL_GB) * 100).toFixed(1) + '%';
+      document.getElementById('barWeights').style.width = ((weightsInVram / VRAM_TOTAL_GB) * 100).toFixed(1) + '%';
+      document.getElementById('barKv').style.width = ((kvClamped / VRAM_TOTAL_GB) * 100).toFixed(1) + '%';
+
+      document.getElementById('capSlots').textContent = `1/1 · ctx ${(run.ctx || 32768).toLocaleString()} tok`;
+
+      const spillEl = document.getElementById('capSpill');
+      if (run.ramSpill > 0.1) {
+        spillEl.textContent = `+${run.ramSpill.toFixed(1)} GiB (PCIe bottleneck)`;
+        spillEl.className = 'text-amber font-semibold';
+      } else {
+        spillEl.textContent = `0.0 GiB (${Math.max(0, VRAM_TOTAL_GB - run.vramPeak).toFixed(1)} GiB free)`;
+        spillEl.className = 'text-matrix';
+      }
+
+      document.getElementById('selectedRunNote').textContent = `NOTE: ${run.note || 'No note yet (type /note <text> in Pi Agent)'}`;
+      const engObj = ENGINES.find(e => e.name === run.engine) || ENGINES[0];
+      document.getElementById('logEngineName').textContent = engObj.proc;
+    }
+
+    function renderRunsTable() {
+      const tbody = document.getElementById('runsTableBody');
+      document.getElementById('runCountLabel').textContent = `${runs.length} runs`;
+
+      if (!runs.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-dim">No recorded benchmark runs yet. Press F5 or type /run to start.</td></tr>';
+        return;
+      }
+
+      const sorted = [...runs].sort((a, b) => {
+        const av = a[sortKey], bv = b[sortKey];
+        if (typeof av === 'number' && typeof bv === 'number') {
+          return sortDir === 'asc' ? av - bv : bv - av;
+        }
+        return sortDir === 'asc' ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av));
+      });
+
+      tbody.innerHTML = sorted.map(r => {
+        const isSel = r.id === selectedRunId;
+        const evalCls = r.quality === 'PASS' ? 'text-matrix font-bold' : r.quality === 'FAIL' ? 'text-fail font-bold' : 'text-dim';
+        const vramCls = r.ramSpill > 0.1 || r.vramPeak >= 11.5 ? 'text-amber' : 'text-main';
+        const engShort = r.engine.replace('llama.cpp ', '');
+
+        return `
+          <tr data-row-id="${escapeHtml(r.id)}" class="cursor-pointer ${isSel ? 'bg-[#0e3418] text-[#00ff41]' : 'hover:bg-[#081f0e]'}">
+            <td class="py-1 pr-2 whitespace-nowrap font-medium">${isSel ? '▸ ' : '  '}${escapeHtml(r.model)}</td>
+            <td class="py-1 px-1.5 whitespace-nowrap text-dim ${isSel ? '!text-[#39d353]' : ''}">${escapeHtml(engShort)}</td>
+            <td class="py-1 px-1.5 whitespace-nowrap text-dim">${escapeHtml(r.quant)}/${Math.round(r.ctx / 1024)}K</td>
+            <td class="py-1 px-1.5 text-right">${Math.round(r.pp)}</td>
+            <td class="py-1 px-1.5 text-right font-semibold text-matrix">${Number(r.tg).toFixed(1)}</td>
+            <td class="py-1 px-1.5 text-right ${vramCls}">${Number(r.vramPeak).toFixed(1)}G</td>
+            <td class="py-1 px-1.5 text-right ${r.ramSpill > 0.1 ? 'text-amber' : 'text-dim'}">${r.ramSpill > 0.1 ? '+' + Number(r.ramSpill).toFixed(1) + 'G' : '—'}</td>
+            <td class="py-1 pl-1.5 text-center">
+              <span data-eval-id="${escapeHtml(r.id)}" class="cursor-pointer select-none px-1 ${evalCls}" title="Click to toggle PASS/FAIL">${escapeHtml(r.quality)}</span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderAll() {
+      renderConfigStrip();
+      renderLiveHardwarePane();
+      const active = runs.find(r => r.id === selectedRunId) || null;
+      renderCapacityFromRun(active);
+      renderRunsTable();
+    }
+
+    function initGpuChart() {
+      const ctx = document.getElementById('gpuTimelineChart').getContext('2d');
+      gpuChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: gpuHistory.map((_, i) => `-${gpuHistory.length - 1 - i}s`),
+          datasets: [
+            { label: 'GPU0 %', data: gpuHistory, borderColor: '#00ff41', borderWidth: 1.5, stepped: true, pointRadius: 0, fill: false },
+            { label: 'VRAM %', data: vramHistory, borderColor: '#ffb000', borderWidth: 1.2, stepped: true, pointRadius: 0, fill: false }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          plugins: { legend: { display: false }, tooltip: { enabled: false } },
+          scales: {
+            x: { ticks: { color: '#2ea043', font: { family: 'JetBrains Mono', size: 9 }, maxTicksLimit: 6 }, grid: { color: 'rgba(19, 66, 32, 0.35)' } },
+            y: { min: 0, max: 100, ticks: { stepSize: 25, color: '#2ea043', font: { family: 'JetBrains Mono', size: 9 } }, grid: { color: 'rgba(19, 66, 32, 0.35)' } }
+          }
+        }
+      });
+    }
+
+    async function apiJson(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        ...opts
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function startRouterCmd() {
+      const rb = document.getElementById('routerBadge');
+      rb.textContent = 'ROUTER:STARTING...';
+      rb.className = 'text-amber';
+      try {
+        const res = await apiJson('/api/router/start', { method: 'POST', body: '{}' });
+        routerStatus = res;
+        appendPiMsg('pi', `Router online at ${res.url} (${res.models?.length || 0} models).`);
+        await refreshModels();
+        renderRouterAndState();
+      } catch (err) {
+        appendPiMsg('pi', `Router start failed: ${err.message}`, 'amber');
+        renderRouterAndState();
+      }
+    }
+
+    async function refreshModels() {
+      try {
+        const data = await apiJson('/api/models');
+        if (Array.isArray(data.models)) models = data.models;
+        if (data.router) routerStatus = data.router;
+        renderConfigStrip();
+        renderRouterAndState();
+      } catch {}
+    }
+
+    async function runBenchmark() {
+      if (isRunning) return;
+      const m = getSelectedModel();
+      if (!m) {
+        appendPiMsg('pi', 'No GGUF models discovered in C:\\models.', 'amber');
+        return;
+      }
+
+      isRunning = true;
+      const e = ENGINES[engineIdx];
+      const q = QUANTS[quantIdx];
+      const c = CTXS[ctxIdx];
+
+      const badge = document.getElementById('runStateBadge');
+      badge.textContent = `● RUNNING ${m.id} (${e.short})`;
+      badge.className = 'text-amber font-bold';
+      document.getElementById('inspectTitle').textContent = `RUNNING ${m.name} (${e.name})`;
+      document.getElementById('capState').textContent = 'running';
+
+      try {
+        const res = await apiJson('/api/bench/run', {
+          method: 'POST',
+          body: JSON.stringify({
+            modelId: m.id,
+            quant: q,
+            ctx: c,
+            engine: e.name,
+            vramGuard,
+            maxTokens: 192
+          })
+        });
+        const r = res.run;
+        selectedRunId = r.id;
+        appendPiMsg(
+          'pi',
+          `Logged ${r.model} (${r.engine}): ${r.tg.toFixed(1)} tok/s decode, ${r.pp} tok/s prefill, ${r.ttft} ms TTFT, ${r.vramPeak.toFixed(1)} GiB peak VRAM (${r.ramSpill > 0.1 ? '+' + r.ramSpill.toFixed(1) + ' GiB RAM spill' : '0.0 GiB spill'}).`,
+          r.ramSpill > 0.1 ? 'amber' : 'main'
+        );
+      } catch (err) {
+        appendPiMsg('pi', `Benchmark failed: ${err.message}`, 'amber');
+      } finally {
+        isRunning = false;
+        renderAll();
+      }
+    }
+
+    async function unloadVram() {
+      if (isRunning) return;
+      try {
+        const res = await apiJson('/api/vram/unload', { method: 'POST', body: '{}' });
+        selectedRunId = null;
+        if (res.hardware) liveHw = res.hardware;
+        renderAll();
+        appendPiMsg('pi', `VRAM Guard flushed (${res.unloaded?.length ? res.unloaded.join(', ') : 'router idle'}). Dedicated VRAM: ${liveHw.vramUsedGb.toFixed(2)} GiB.`);
+      } catch (err) {
+        appendPiMsg('pi', `Unload failed: ${err.message}`, 'amber');
+      }
+    }
+
+    function exportCSV() {
+      const headers = ['id', 'model', 'engine', 'quant', 'ctx', 'pp_tok_s', 'tg_tok_s', 'ttft_ms', 'load_sec', 'load_state', 'weights_gb', 'kv_gb', 'vram_peak_gib', 'ram_spill_gib', 'gpu_util', 'temp_c', 'power_w', 'clk_mhz', 'host_mb', 'eval', 'note'];
+      const rows = runs.map(r => [
+        r.id, r.model, r.engine, r.quant, r.ctx, r.pp, r.tg, r.ttft, r.loadSec, r.loadState,
+        r.weightsGb, r.kvGb, r.vramPeak, r.ramSpill, r.gpuUtil, r.tempC, r.powerW, r.clkMHz, r.hostMb, r.quality,
+        `"${String(r.note || '').replace(/"/g, '""')}"`
+      ].join(','));
+      const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'rx6700xt_llm_bench.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      appendPiMsg('pi', `Exported ${runs.length} runs to rx6700xt_llm_bench.csv.`);
+    }
+
+    function handleAction(action) {
+      if (action === 'cycle-model') {
+        if (models.length) modelIdx = (modelIdx + 1) % models.length;
+        renderConfigStrip();
+      } else if (action === 'cycle-quant') {
+        quantIdx = (quantIdx + 1) % QUANTS.length;
+        renderConfigStrip();
+      } else if (action === 'cycle-engine') {
+        engineIdx = (engineIdx + 1) % ENGINES.length;
+        renderConfigStrip();
+      } else if (action === 'cycle-ctx') {
+        ctxIdx = (ctxIdx + 1) % CTXS.length;
+        renderConfigStrip();
+      } else if (action === 'toggle-guard') {
+        vramGuard = !vramGuard;
+        renderConfigStrip();
+      } else if (action === 'run-bench') {
+        runBenchmark();
+      } else if (action === 'unload-vram') {
+        unloadVram();
+      } else if (action === 'export-csv') {
+        exportCSV();
+      } else if (action === 'import-json') {
+        document.getElementById('importJsonInput').click();
+      }
+    }
+
+    async function handlePiCommand(raw) {
+      const txt = raw.trim();
+      if (!txt) return;
+      appendPiMsg('user', txt);
+      const low = txt.toLowerCase();
+
+      if (low === '/help' || low === 'help') {
+        appendPiMsg('pi', 'Slash commands: /run · /abort · /unload · /router · /slots · /model · /quant · /engine · /ctx · /note <text> · /export · /clear\nFreeform text goes straight to Pi Agent 1.5.2 with live RX 6700 XT telemetry & selected run JSON.');
+        return;
+      }
+      if (low === '/run' || low === 'run') { runBenchmark(); return; }
+      if (low === '/abort') {
+        try { await apiJson('/api/bench/abort', { method: 'POST', body: '{}' }); } catch (e) { appendPiMsg('pi', e.message, 'amber'); }
+        return;
+      }
+      if (low === '/unload' || low === 'unload') { unloadVram(); return; }
+      if (low === '/router') { startRouterCmd(); return; }
+      if (low === '/slots') {
+        try {
+          const s = await apiJson('/api/slots');
+          appendPiMsg('pi', s.online ? `Router slots: ${JSON.stringify(s.slots)}` : 'Router offline.');
+        } catch (e) { appendPiMsg('pi', e.message, 'amber'); }
+        return;
+      }
+      if (low === '/model') { handleAction('cycle-model'); const m = getSelectedModel(); appendPiMsg('pi', `Selected model: ${m ? m.id : 'none'}`); return; }
+      if (low === '/quant') { handleAction('cycle-quant'); appendPiMsg('pi', `Selected quant override: ${QUANTS[quantIdx]}`); return; }
+      if (low === '/engine') { handleAction('cycle-engine'); appendPiMsg('pi', `Selected engine: ${ENGINES[engineIdx].name}`); return; }
+      if (low === '/ctx') { handleAction('cycle-ctx'); appendPiMsg('pi', `Selected context: ${CTXS[ctxIdx].toLocaleString()} tokens`); return; }
+      if (low === '/export') { exportCSV(); return; }
+      if (low === '/clear') {
+        try {
+          await apiJson('/api/runs/clear', { method: 'POST', body: '{}' });
+          selectedRunId = null;
+          appendPiMsg('pi', 'Cleared saved benchmark runs.');
+        } catch (e) { appendPiMsg('pi', e.message, 'amber'); }
+        return;
+      }
+      if (low.startsWith('/note ')) {
+        const active = runs.find(r => r.id === selectedRunId);
+        if (!active) {
+          appendPiMsg('pi', 'Select a run in the left table first before adding a note.', 'amber');
+          return;
+        }
+        try {
+          const note = txt.slice(6).trim();
+          await apiJson(`/api/runs/${encodeURIComponent(active.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ note })
+          });
+          appendPiMsg('pi', `Saved note on ${active.model}: "${note}"`);
+        } catch (e) { appendPiMsg('pi', `Note update failed: ${e.message}`, 'amber'); }
+        return;
+      }
+
+      if (piBusy) {
+        appendPiMsg('pi', 'Pi Agent is still finishing the previous request...', 'amber');
+        return;
+      }
+
+      piBusy = true;
+      const statusEl = document.getElementById('piStatus');
+      statusEl.textContent = 'pi agent thinking...';
+      statusEl.className = 'text-amber';
+
+      try {
+        const res = await apiJson('/api/pi/ask', {
+          method: 'POST',
+          body: JSON.stringify({
+            prompt: txt,
+            selectedRunId
+          })
+        });
+        statusEl.textContent = `ready · pi model: ${res.model}`;
+        appendPiMsg('pi', `[${res.model} · ${(res.durationMs / 1000).toFixed(1)}s]\n${res.reply}`);
+      } catch (err) {
+        appendPiMsg('pi', `Pi Agent error: ${err.message}`, 'amber');
+      } finally {
+        piBusy = false;
+        if (statusEl.textContent.startsWith('pi agent thinking')) {
+          statusEl.textContent = 'ready · /help for commands';
+        }
+        statusEl.className = 'text-dim';
+      }
+    }
+
+    function connectSSE() {
+      const es = new EventSource('/api/stream');
+
+      es.addEventListener('init', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (Array.isArray(d.models)) {
+          models = d.models;
+          const qIdx = models.findIndex(m => m.id === 'Qwen3-8B-Q4_K_M');
+          if (qIdx >= 0) modelIdx = qIdx;
+        }
+        if (Array.isArray(d.runs)) {
+          runs = d.runs;
+          if (!selectedRunId && runs[0]) selectedRunId = runs[0].id;
+        }
+        if (d.hardware) liveHw = d.hardware;
+        if (Array.isArray(d.gpuHistory)) gpuHistory = d.gpuHistory;
+        if (Array.isArray(d.vramHistory)) vramHistory = d.vramHistory;
+        if (d.router) routerStatus = d.router;
+        if (Array.isArray(d.logs)) {
+          document.getElementById('serverLogOutput').innerHTML = '';
+          d.logs.forEach(entry => appendServerLog(entry.line, entry.tone));
+        }
+        renderAll();
+      });
+
+      es.addEventListener('telemetry', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (d.hardware) liveHw = d.hardware;
+        if (Array.isArray(d.gpuHistory)) gpuHistory = d.gpuHistory;
+        if (Array.isArray(d.vramHistory)) vramHistory = d.vramHistory;
+        renderLiveHardwarePane();
+        if (!selectedRunId && !isRunning) renderCapacityFromRun(null);
+      });
+
+      es.addEventListener('log', (ev) => {
+        const d = JSON.parse(ev.data);
+        appendServerLog(d.line, d.tone);
+      });
+
+      es.addEventListener('bench_progress', (ev) => {
+        const d = JSON.parse(ev.data);
+        document.getElementById('capTg').textContent = Number(d.tg || 0).toFixed(1);
+        document.getElementById('runStateBadge').textContent = `● RUNNING ${d.modelId} · ${d.nGen} tok`;
+        document.getElementById('capSlots').textContent = `1/1 busy · ${d.nGen} / ${CTXS[ctxIdx].toLocaleString()} tok`;
+      });
+
+      es.addEventListener('bench_complete', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (d.run) selectedRunId = d.run.id;
+      });
+
+      es.addEventListener('runs_updated', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (Array.isArray(d.runs)) {
+          runs = d.runs;
+          if (selectedRunId && !runs.some(r => r.id === selectedRunId)) {
+            selectedRunId = runs[0]?.id || null;
+          }
+          renderAll();
+        }
+      });
+
+      es.addEventListener('router_status', (ev) => {
+        routerStatus = JSON.parse(ev.data);
+        renderRouterAndState();
+        refreshModels();
+      });
+    }
+
+    // Event wiring
+    document.getElementById('routerBadge').addEventListener('click', () => {
+      if (!routerStatus.online) startRouterCmd();
+    });
+
+    document.querySelectorAll('.fkey-item').forEach(el => {
+      el.addEventListener('click', () => handleAction(el.getAttribute('data-action')));
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (document.activeElement === document.getElementById('piInput')) return;
+      const map = {
+        F2: 'cycle-model', F3: 'cycle-quant', F4: 'cycle-engine',
+        F5: 'run-bench', F6: 'unload-vram', F7: 'cycle-ctx',
+        F8: 'toggle-guard', F9: 'export-csv', F10: 'import-json'
+      };
+      if (map[e.key]) {
+        e.preventDefault();
+        handleAction(map[e.key]);
+      }
+    });
+
+    document.getElementById('runsTableBody').addEventListener('click', async (e) => {
+      const evalEl = e.target.closest('[data-eval-id]');
+      if (evalEl) {
+        e.stopPropagation();
+        const id = evalEl.getAttribute('data-eval-id');
+        const run = runs.find(r => r.id === id);
+        if (run) {
+          const order = ['PASS', 'FAIL', '----'];
+          const nextQ = order[(order.indexOf(run.quality) + 1) % order.length];
+          try {
+            await apiJson(`/api/runs/${encodeURIComponent(id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ quality: nextQ })
+            });
+          } catch (err) {
+            appendPiMsg('pi', `Eval update failed: ${err.message}`, 'amber');
+          }
+        }
+        return;
+      }
+      const row = e.target.closest('tr[data-row-id]');
+      if (row) {
+        selectedRunId = row.getAttribute('data-row-id');
+        const run = runs.find(r => r.id === selectedRunId);
+        if (run) {
+          appendServerLog(`[${nowStamp()}] I inspect: ${run.model} (${run.engine}) | pp = ${Math.round(run.pp)} t/s | tg = ${Number(run.tg).toFixed(2)} t/s | vram = ${Number(run.vramPeak).toFixed(1)}G`, 'dim');
+        }
+        renderAll();
+      }
+    });
+
+    document.querySelectorAll('th[data-sort]').forEach(th => {
+      th.addEventListener('click', () => {
+        const key = th.getAttribute('data-sort');
+        if (sortKey === key) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+        else { sortKey = key; sortDir = 'desc'; }
+        renderRunsTable();
+      });
+    });
+
+    document.getElementById('piForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('piInput');
+      const val = input.value;
+      input.value = '';
+      handlePiCommand(val);
+    });
+
+    document.getElementById('importJsonInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          const res = await apiJson('/api/runs/import', {
+            method: 'POST',
+            body: JSON.stringify(parsed)
+          });
+          selectedRunId = res.runs?.[0]?.id || null;
+          appendPiMsg('pi', `Imported ${res.count} benchmark runs into shared rx6700xt_llm_bench.json.`);
+        } catch (err) {
+          appendPiMsg('pi', `Import failed: ${err.message}`, 'amber');
+        }
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      initGpuChart();
+      connectSSE();
+      appendPiMsg('pi', 'RX 6700 XT live bridge connected. Press F2–F10 or type /help. Freeform prompts invoke Pi Agent 1.5.2.');
+      document.getElementById('topClock').textContent = nowStamp();
+      setInterval(() => {
+        document.getElementById('topClock').textContent = nowStamp();
+      }, 1000);
+    });
+  </script>
+</body>
+</html>

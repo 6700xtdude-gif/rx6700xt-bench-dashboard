@@ -1,0 +1,26 @@
+[
+  {
+    "id": "run-1795643281372",
+    "model": "DeepSeek R1 Distill Qwen 7B",
+    "engine": "llama.cpp Vulkan",
+    "quant": "Q4_K_M",
+    "ctx": 32768,
+    "pp": 295,
+    "tg": 70.2,
+    "ttft": 146,
+    "loadSec": 8.9,
+    "loadState": "cold",
+    "weightsGb": 3.4,
+    "kvGb": 0.4,
+    "vramPeak": 4.8,
+    "ramSpill": 0.1,
+    "gpuUtil": 98,
+    "tempC": 72,
+    "powerW": 16,
+    "clkMHz": 2311,
+    "hostMb": 4342,
+    "quality": "----",
+    "note": "Live run (51 tok) with +0.1 GiB shared RAM spillover",
+    "timestamp": "2026-11-25T21:48:01.372Z"
+  }
+]

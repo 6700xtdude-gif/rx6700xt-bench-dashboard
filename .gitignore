@@ -1,0 +1,6 @@
+# Local runtime & private session logs
+data/pi_dashboard_session.jsonl
+*.log
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1809 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RX 6700 XT // Troglodyte Matrix Benchmark Dashboard</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+    :root {
+      --bg: #030804;
+      --pane: #050d06;
+      --pane-inner: #020603;
+      --border: #134220;
+      --border-bright: #00ff41;
+      --green-bright: #00ff41;
+      --green-main: #4ade80;
+      --green-dim: #2ea043;
+      --green-muted: #144d23;
+      --green-kv: #10b981;
+      --amber: #ffb000;
+      --red: #ff4a4a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--green-main);
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    body {
+      background-image: repeating-linear-gradient(
+        0deg,
+        rgba(0, 255, 65, 0.018) 0px,
+        rgba(0, 255, 65, 0.018) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+    }
+    .font-mono-num {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .pane {
+      background-color: var(--pane);
+      border: 1px solid var(--border);
+    }
+    .pane-inner {
+      background-color: var(--pane-inner);
+      border: 1px solid var(--border);
+    }
+    select option {
+      background-color: #030804;
+      color: #4ade80;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #030804; }
+    ::-webkit-scrollbar-thumb { background: #134220; }
+    ::-webkit-scrollbar-thumb:hover { background: #1d6f32; }
+    .bar-transition { transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-[#0e3418] selection:text-[#00ff41]">
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <div id="noteModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md rounded-none border border-[#1d6f32] bg-[#050d06] p-5 shadow-[0_0_24px_rgba(0,255,65,0.08)]">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-semibold text-[#00ff41]">Edit Run Note</h3>
+        <button id="closeNoteModal" type="button" class="rounded-none p-1.5 text-[#2ea043] hover:bg-[#0a2410] hover:text-[#00ff41] transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <p id="noteModalSubtitle" class="text-xs text-[#2ea043] mb-3"></p>
+      <textarea id="noteModalInput" rows="3" placeholder="e.g., Clean JSON output, minor repetition at 8K context..." class="w-full rounded-none border border-[#134220] bg-[#020603] px-3 py-2 text-sm text-[#4ade80] placeholder-[#1f6b32] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none"></textarea>
+      <div class="mt-4 flex justify-end gap-2">
+        <button id="cancelNoteBtn" type="button" class="rounded-none border border-[#134220] bg-[#020603] px-3.5 py-1.5 text-xs font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] transition">Cancel</button>
+        <button id="saveNoteBtn" type="button" class="rounded-none bg-[#00ff41] px-3.5 py-1.5 text-xs font-bold text-[#020602] hover:bg-[#4ade80] transition">Save Note</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8 space-y-5">
+    <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#134220] pb-4">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="h-11 w-11 shrink-0 rounded-none border border-[#00ff41]/60 bg-[#020603] overflow-hidden">
+            <img src="/logo_6700xt.jpg" alt="6700XT" class="h-full w-full object-cover" />
+          </div>
+          <h1 class="text-lg sm:text-xl font-bold tracking-tight text-[#00ff41]">RX 6700 XT Benchmark Dashboard · Troglodyte Matrix</h1>
+          <span id="liveStatusBadge" class="inline-flex items-center gap-1 rounded-none border border-[#00ff41]/50 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41]">
+            Connecting...
+          </span>
+          <span id="routerStatusPill" class="inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000]">
+            Router: Checking
+          </span>
+          <button id="startRouterBtn" type="button" class="hidden inline-flex items-center gap-1 rounded-none border border-[#00ff41]/60 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41] hover:bg-[#144d23] transition">
+            Start Router
+          </button>
+        </div>
+        <div class="text-xs text-[#2ea043] font-mono-num space-y-0.5">
+          <p>AMD Radeon RX 6700 XT · RDNA 2 (gfx1031) · 12.0 GB GDDR6 · 96 MB Infinity Cache · Windows 11 Pro</p>
+          <p class="text-[11px]">Gigabyte B550 AORUS PRO AC (PCIe 4.0) · Ryzen 5 5600 (6C/12T) · 64 GB DDR4-3200 (2×32 GB) · 2× 1 TB SPCC M.2 NVMe SSD (~3.4 GB/s)</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="/neckbeard" class="inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#050d06] px-3 py-1.5 text-xs font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] hover:bg-[#0a2410] transition">
+          <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
+          NeckBeard UI
+        </a>
+        <input id="importJsonInput" type="file" accept=".json" class="hidden" />
+        <button id="importJsonBtn" type="button" class="inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#050d06] px-3 py-1.5 text-xs font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] hover:bg-[#0a2410] transition">
+          <i data-lucide="upload" class="w-3.5 h-3.5 text-[#2ea043]"></i>
+          Import JSON
+        </button>
+        <button id="exportCsvBtn" type="button" class="inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#050d06] px-3 py-1.5 text-xs font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] hover:bg-[#0a2410] transition">
+          <i data-lucide="download" class="w-3.5 h-3.5 text-[#2ea043]"></i>
+          Export CSV
+        </button>
+        <button id="exportJsonBtn" type="button" class="inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#050d06] px-3 py-1.5 text-xs font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] hover:bg-[#0a2410] transition">
+          <i data-lucide="file-json" class="w-3.5 h-3.5 text-[#2ea043]"></i>
+          JSON
+        </button>
+      </div>
+    </header>
+
+    <section class="pane rounded-none border-[#1d6f32] p-4 sm:p-5 shadow-[0_0_20px_rgba(0,255,65,0.05)]">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-none bg-[#00ff41]" id="statusDot"></span>
+          <h2 class="text-sm font-semibold text-[#00ff41]">Zone 1 · Sequential Run Bar &amp; VRAM Guard</h2>
+          <span id="runStatusText" class="text-xs font-mono-num text-[#2ea043] ml-1">Idle · Ready for next test</span>
+        </div>
+
+        <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+          <input id="vramGuardToggle" type="checkbox" checked class="h-4 w-4 rounded-none border-[#134220] bg-[#020603] accent-[#00ff41] focus:ring-[#00ff41]/40" />
+          <span class="text-xs font-medium text-[#4ade80]">Auto-unload VRAM between runs</span>
+        </label>
+      </div>
+
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div>
+          <label for="modelSelect" class="block text-[11px] font-medium uppercase tracking-wider text-[#2ea043] mb-1">Model (C:\models)</label>
+          <select id="modelSelect" class="w-full rounded-none border border-[#134220] bg-[#020603] px-3 py-2 text-sm text-[#4ade80] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none">
+            <option value="">Scanning C:\models...</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="quantSelect" class="block text-[11px] font-medium uppercase tracking-wider text-[#2ea043] mb-1">Quantization</label>
+          <select id="quantSelect" class="w-full rounded-none border border-[#134220] bg-[#020603] px-3 py-2 text-sm text-[#4ade80] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none">
+            <option value="AUTO" selected>AUTO (From GGUF)</option>
+            <option value="Q4_K_M">Q4_K_M</option>
+            <option value="Q6_K">Q6_K</option>
+            <option value="Q8_0">Q8_0</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="ctxSelect" class="block text-[11px] font-medium uppercase tracking-wider text-[#2ea043] mb-1">Context Length</label>
+          <select id="ctxSelect" class="w-full rounded-none border border-[#134220] bg-[#020603] px-3 py-2 text-sm text-[#4ade80] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none">
+            <option value="2048">2,048 tokens</option>
+            <option value="4096">4,096 tokens</option>
+            <option value="8192">8,192 tokens</option>
+            <option value="16384">16,384 tokens</option>
+            <option value="32768" selected>32,768 tokens</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="engineSelect" class="block text-[11px] font-medium uppercase tracking-wider text-[#2ea043] mb-1">Engine / Backend</label>
+          <select id="engineSelect" class="w-full rounded-none border border-[#134220] bg-[#020603] px-3 py-2 text-sm text-[#4ade80] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none">
+            <option value="llama.cpp Vulkan">llama.cpp (Vulkan)</option>
+            <option value="llama.cpp ROCm">llama.cpp (ROCm)</option>
+            <option value="Strata">Strata</option>
+            <option value="Strata-HotRod">Strata-HotRod</option>
+            <option value="PROMETHEVS">PROMETHEVS</option>
+          </select>
+        </div>
+
+        <div class="flex items-end gap-2">
+          <button id="runBenchBtn" type="button" class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-none bg-[#00ff41] px-3.5 py-2 text-sm font-bold text-[#020602] hover:bg-[#4ade80] active:scale-[0.99] transition disabled:opacity-50 disabled:cursor-not-allowed">
+            <i data-lucide="play" class="w-4 h-4"></i>
+            Run Test
+          </button>
+          <button id="unloadVramBtn" type="button" title="Flush VRAM back to idle baseline" class="inline-flex items-center justify-center rounded-none border border-[#134220] bg-[#020603] px-3 py-2 text-xs font-medium text-[#4ade80] hover:border-[#ffb000] hover:text-[#ffb000] transition">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <div id="runProgressWrap" class="mt-3 hidden">
+        <div class="h-1.5 w-full overflow-hidden rounded-none bg-[#020603] border border-[#134220]">
+          <div id="runProgressBar" class="h-full w-0 rounded-none bg-[#00ff41] transition-all duration-300"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+      <div class="lg:col-span-6 flex flex-col gap-5">
+        <div id="serverLogSection" class="pane rounded-none p-5 flex flex-col">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-3">
+            <div>
+              <h2 class="text-sm font-semibold text-[#00ff41]">Zone 4A · Engine Server Log</h2>
+              <p class="text-xs text-[#2ea043] mt-0.5"><span id="logEngineName">llama-server</span> · live SSE stream</p>
+            </div>
+            <div class="flex items-center gap-3">
+              <span id="logLiveTps" class="text-xs font-mono-num text-[#4ade80]">tg = 0.00 t/s · tg_3s = 0.00 t/s</span>
+              <button id="clearServerLogBtn" type="button" class="rounded-none border border-[#134220] bg-[#020603] px-2.5 py-1 text-[11px] text-[#2ea043] hover:border-[#00ff41] hover:text-[#00ff41] transition">Clear</button>
+            </div>
+          </div>
+
+          <div id="serverLogOutput" class="h-48 min-h-[12rem] max-h-48 overflow-y-auto pane-inner rounded-none p-3 space-y-1 text-[11px] leading-snug font-mono-num"></div>
+        </div>
+
+        <div class="pane rounded-none p-5 flex flex-col justify-between space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-semibold text-[#00ff41]">Zone 2B · Run Speed Snapshot</h2>
+              <p id="activeEngineLabel" class="text-xs text-[#2ea043] mt-0.5">No benchmark run selected</p>
+            </div>
+            <span id="loadStatePill" class="inline-flex items-center gap-1 rounded-none border border-[#134220] bg-[#020603] px-2.5 py-0.5 text-xs font-mono-num text-[#4ade80]">
+              Idle
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="pane-inner rounded-none p-3">
+              <div class="flex items-center justify-between text-[11px] text-[#2ea043]">
+                <span>Gen (tg)</span>
+                <i data-lucide="zap" class="w-3.5 h-3.5 text-[#00ff41]"></i>
+              </div>
+              <div class="mt-1 flex items-baseline gap-1 font-mono-num">
+                <span id="kpiTg" class="text-xl sm:text-2xl font-bold text-[#00ff41]">0.0</span>
+                <span class="text-[11px] text-[#2ea043]">t/s</span>
+              </div>
+            </div>
+
+            <div class="pane-inner rounded-none p-3">
+              <div class="flex items-center justify-between text-[11px] text-[#2ea043]">
+                <span>Prompt (pp)</span>
+                <i data-lucide="gauge" class="w-3.5 h-3.5 text-[#10b981]"></i>
+              </div>
+              <div class="mt-1 flex items-baseline gap-1 font-mono-num">
+                <span id="kpiPp" class="text-xl sm:text-2xl font-bold text-[#00ff41]">0</span>
+                <span class="text-[11px] text-[#2ea043]">t/s</span>
+              </div>
+            </div>
+
+            <div class="pane-inner rounded-none p-3">
+              <div class="flex items-center justify-between text-[11px] text-[#2ea043]">
+                <span>TTFT</span>
+                <i data-lucide="timer" class="w-3.5 h-3.5 text-[#4ade80]"></i>
+              </div>
+              <div class="mt-1 flex items-baseline gap-1 font-mono-num">
+                <span id="kpiTtft" class="text-xl sm:text-2xl font-bold text-[#4ade80]">0</span>
+                <span class="text-[11px] text-[#2ea043]">ms</span>
+              </div>
+            </div>
+
+            <div class="pane-inner rounded-none p-3">
+              <div class="flex items-center justify-between text-[11px] text-[#2ea043]">
+                <span>Load</span>
+                <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-[#ffb000]"></i>
+              </div>
+              <div class="mt-1 flex items-baseline gap-1 font-mono-num">
+                <span id="kpiLoad" class="text-xl sm:text-2xl font-bold text-[#4ade80]">0.0</span>
+                <span class="text-[11px] text-[#2ea043]">sec</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="piTerminalSection" class="lg:col-span-6 pane rounded-none p-5 flex flex-col h-full">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-2">
+          <div>
+            <h2 class="text-sm font-semibold text-[#00ff41]">Zone 4B · Pi Agent 1.5.2 Terminal</h2>
+            <p class="text-xs text-[#2ea043] mt-0.5">Multi-turn session with tools ON, live telemetry, or slash commands (/help).</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="piStatus" class="text-xs font-mono-num text-[#2ea043]">tools: ON · /help for commands</span>
+            <button id="resetPiSessionBtn" type="button" title="Reset Pi session and clear context window" class="rounded-none border border-[#134220] bg-[#020603] px-2.5 py-1 text-[11px] text-[#4ade80] hover:border-[#ffb000] hover:text-[#ffb000] transition">New</button>
+            <button id="clearPiLogBtn" type="button" class="rounded-none border border-[#134220] bg-[#020603] px-2.5 py-1 text-[11px] text-[#2ea043] hover:border-[#00ff41] hover:text-[#00ff41] transition">Clear</button>
+          </div>
+        </div>
+
+        <div class="mb-2.5 space-y-1">
+          <div class="flex items-center justify-between text-[11px] font-mono-num">
+            <span class="text-[#2ea043]">SESSION CTX</span>
+            <span id="piCtxVal" class="text-[#4ade80]">0 / 32,768 (0.0%) · 0 turns</span>
+          </div>
+          <div class="h-1.5 w-full bg-[#020603] border border-[#134220] overflow-hidden">
+            <div id="piCtxBar" class="h-full bg-[#00ff41] bar-transition" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="piTranscript" class="flex-1 min-h-[22rem] max-h-[30rem] overflow-y-auto pane-inner rounded-none p-3 space-y-2 text-xs leading-relaxed mb-3"></div>
+
+        <form id="piForm" class="flex items-center bg-[#0d3316] border border-[#00ff41]/50 px-3 py-2 focus-within:border-[#00ff41]">
+          <span class="text-[#00ff41] font-bold mr-2 select-none">&gt;</span>
+          <input
+            id="piInput"
+            type="text"
+            autocomplete="off"
+            placeholder="ask pi agent 1.5.2 or run /help, /new, /router, /run, /unload, /slots ..."
+            class="flex-1 bg-transparent text-[#00ff41] placeholder-[#2ea043] text-xs focus:outline-none"
+          />
+          <span class="text-[11px] text-[#2ea043] ml-2 hidden sm:inline">Enter ↵</span>
+        </form>
+      </div>
+    </section>
+
+    <section class="pane rounded-none p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-sm font-semibold text-[#00ff41]">AMD RX 6700 XT + Host Live Sensors</h2>
+          <p class="text-xs text-[#2ea043] mt-0.5">Real-time hardware telemetry directly from AMD ADL2 + WDDM + Windows NVMe/RAM counters</p>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <div id="sensorWindowGroup" class="inline-flex rounded-none border border-[#134220] bg-[#020603] p-0.5 text-[10px] font-mono-num">
+            <button type="button" data-window-sec="60" class="rounded-none border border-transparent px-2 py-0.5 font-medium text-[#2ea043] hover:text-[#4ade80] transition">1m</button>
+            <button type="button" data-window-sec="180" class="rounded-none bg-[#0e3418] border border-[#00ff41]/50 px-2 py-0.5 font-medium text-[#00ff41] transition">3m</button>
+            <button type="button" data-window-sec="600" class="rounded-none border border-transparent px-2 py-0.5 font-medium text-[#2ea043] hover:text-[#4ade80] transition">10m</button>
+          </div>
+          <span id="sensorSourceLabel" class="text-[11px] text-[#00ff41] font-mono-num">ADL2 + WDDM · 4 Hz</span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">GPU Core (40 CUs)</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugeUtilPeakVal">0%</span></span>
+              <span id="gaugeUtilVal" class="font-semibold text-[#00ff41]">0%</span>
+            </div>
+          </div>
+          <canvas id="graphUtil" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">ADL2 HW activity · <span id="gaugeGfxClkVal">0 MHz</span></div>
+        </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">VRAM Bus Load</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugeMemUtilPeakVal">0%</span></span>
+              <span id="gaugeMemUtilVal" class="font-semibold text-[#00ff41]">0%</span>
+            </div>
+          </div>
+          <canvas id="graphMemUtil" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">384 GB/s bus · <span id="gaugeMemUtilState">Idle</span></div>
+        </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">Board Power</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugePowerPeakVal">0 W</span></span>
+              <span id="gaugePowerVal" class="font-semibold text-[#10b981]">0 W</span>
+            </div>
+          </div>
+          <canvas id="graphPower" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">Core <span id="gaugeGfxPowerVal">0 W</span> · 230 W TGP</div>
+        </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">Hot Spot (Junction)</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugeTempPeakVal">-- °C</span></span>
+              <span id="gaugeTempVal" class="font-semibold text-[#ffb000]">-- °C</span>
+            </div>
+          </div>
+          <canvas id="graphTemp" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">Edge <span id="gaugeEdgeTempVal">-- °C</span> · <span id="gaugeTempDeltaVal">Δ0°C</span> (100°C+ throttle)</div>
+        </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">GDDR6 Clock</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugeMemClkPeakVal">0 MHz</span></span>
+              <span id="gaugeMemClkVal" class="font-semibold text-[#4ade80]">0 MHz</span>
+            </div>
+          </div>
+          <canvas id="graphMemClk" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num"><span id="gaugeMemClkState">P-State Idle</span> · 2000 MHz (16 Gbps)</div>
+        </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">Dedicated VRAM</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugeVramLivePeakVal">0.0 GB</span></span>
+              <span id="gaugeVramLiveVal" class="font-semibold text-[#00ff41]">0.0 / 12.0 GB</span>
+            </div>
+          </div>
+          <canvas id="graphVramLive" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">Dynamic RAM <span id="gaugeDynVramVal">0.00 GB</span> (PCIe)</div>
+        </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">NVMe SSD I/O</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugeDiskPeakVal">0 MB/s</span></span>
+              <span id="gaugeDiskVal" class="font-semibold text-[#00ff41]">0 MB/s</span>
+            </div>
+          </div>
+          <canvas id="graphDisk" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">R <span id="gaugeDiskReadVal">0</span> · W <span id="gaugeDiskWriteVal">0</span> MB/s · 2×1TB NVMe</div>
+        </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">System RAM (DDR4)</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">PK <span id="gaugeSysRamPeakVal">0.0 GB</span></span>
+              <span id="gaugeSysRamVal" class="font-semibold text-[#10b981]">0.0 / 64 GB</span>
+            </div>
+          </div>
+          <canvas id="graphSysRam" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">64 GB DDR4-3200 · <span id="gaugeSysRamFreeVal">--</span> GB free</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane rounded-none p-5">
+      <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div class="lg:col-span-6 flex flex-col justify-between">
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 class="text-sm font-semibold text-[#00ff41]">Zone 2A · 12 GB VRAM Budget</h2>
+                <p id="activeInspectLabel" class="text-xs text-[#2ea043] mt-0.5">Live VRAM Baseline</p>
+              </div>
+              <span id="vramStatusBadge" class="inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#020603] px-2.5 py-0.5 text-xs font-medium text-[#2ea043]">
+                Idle
+              </span>
+            </div>
+
+            <div class="flex items-baseline justify-between mb-2">
+              <div class="font-mono-num">
+                <span id="vramUsedValue" class="text-2xl sm:text-3xl font-bold text-[#00ff41]">0.6</span>
+                <span class="text-sm text-[#2ea043]"> / 12.0 GB Dedicated VRAM</span>
+              </div>
+              <span id="vramPctValue" class="text-sm font-mono-num font-semibold text-[#00ff41]">5%</span>
+            </div>
+
+            <div class="relative h-5 w-full overflow-hidden rounded-none bg-[#020603] border border-[#134220] flex">
+              <div id="barOs" class="h-full bg-[#165224] bar-transition" style="width: 5%"></div>
+              <div id="barWeights" class="h-full bg-[#00ff41] bar-transition" style="width: 0%"></div>
+              <div id="barKv" class="h-full bg-[#10b981] bar-transition" style="width: 0%"></div>
+              <div class="absolute top-0 bottom-0 border-r-2 border-dashed border-[#ffb000]" style="left: 95.8%"></div>
+            </div>
+
+            <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#2ea043]">
+              <div class="flex flex-wrap items-center gap-3">
+                <span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-none bg-[#165224]"></span>OS (<span id="legendOs" class="font-mono-num text-[#4ade80]">0.6 GB</span>)</span>
+                <span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-none bg-[#00ff41]"></span>Weights (<span id="legendWeights" class="font-mono-num text-[#4ade80]">0.0 GB</span>)</span>
+                <span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-none bg-[#10b981]"></span>KV Cache (<span id="legendKv" class="font-mono-num text-[#4ade80]">0.0 GB</span>)</span>
+              </div>
+              <span class="text-[#ffb000] font-mono-num">11.5 GB warn</span>
+            </div>
+
+            <div id="spillBox" class="mt-4 rounded-none border border-[#134220] bg-[#020603] px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <i id="spillIcon" data-lucide="check-circle-2" class="w-4 h-4 text-[#00ff41] shrink-0"></i>
+                <div>
+                  <p id="spillTitle" class="text-xs font-medium text-[#4ade80]">No System RAM Spillover</p>
+                  <p id="spillDesc" class="text-[11px] text-[#2ea043]">All active layers stay resident inside GDDR6 VRAM.</p>
+                </div>
+              </div>
+              <span id="spillGbValue" class="font-mono-num text-sm font-semibold text-[#00ff41] shrink-0">0.0 GB</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 flex flex-col justify-between pt-4 lg:pt-0 lg:border-l lg:border-[#134220] lg:pl-5">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#2ea043]">Logged Runs Throughput</h3>
+            <div class="inline-flex rounded-none border border-[#134220] bg-[#020603] p-0.5 text-[11px]">
+              <button id="chartModeTg" type="button" class="rounded-none bg-[#0e3418] border border-[#00ff41]/50 px-2.5 py-1 font-medium text-[#00ff41] transition">Gen (tg)</button>
+              <button id="chartModePp" type="button" class="rounded-none border border-transparent px-2.5 py-1 font-medium text-[#2ea043] hover:text-[#4ade80] transition">Prompt (pp)</button>
+            </div>
+          </div>
+          <div class="relative h-48">
+            <canvas id="throughputChart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane rounded-none p-5">
+      <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4">
+        <div>
+          <h2 class="text-sm font-semibold text-[#00ff41]">Zone 3 · Run-to-Run Comparison Log</h2>
+          <p class="text-xs text-[#2ea043] mt-0.5">Click any row to inspect its VRAM split and telemetry above. Click Quality badges to toggle Pass / Fail.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-[#2ea043] absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+            <input id="searchInput" type="text" placeholder="Filter model or note..." class="w-44 sm:w-52 rounded-none border border-[#134220] bg-[#020603] pl-8 pr-3 py-1.5 text-xs text-[#4ade80] placeholder-[#1f6b32] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none" />
+          </div>
+          <select id="filterEngine" class="rounded-none border border-[#134220] bg-[#020603] px-2.5 py-1.5 text-xs text-[#4ade80] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none">
+            <option value="all">All Engines</option>
+            <option value="llama.cpp Vulkan">llama.cpp Vulkan</option>
+            <option value="llama.cpp ROCm">llama.cpp ROCm</option>
+            <option value="Strata">Strata</option>
+            <option value="Strata-HotRod">Strata-HotRod</option>
+            <option value="PROMETHEVS">PROMETHEVS</option>
+          </select>
+          <select id="filterQuality" class="rounded-none border border-[#134220] bg-[#020603] px-2.5 py-1.5 text-xs text-[#4ade80] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none">
+            <option value="all">All Quality</option>
+            <option value="Pass">Pass</option>
+            <option value="Fail">Fail</option>
+            <option value="Unrated">Unrated</option>
+          </select>
+          <button id="clearRunsBtn" type="button" class="rounded-none border border-[#134220] bg-[#020603] px-2.5 py-1.5 text-xs text-[#4ade80] hover:border-[#ffb000] hover:text-[#ffb000] transition">
+            Clear Runs
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto rounded-none border border-[#134220]">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#020603] text-[11px] uppercase tracking-wider text-[#2ea043] border-b border-[#134220]">
+            <tr>
+              <th class="px-3.5 py-3 cursor-pointer hover:text-[#00ff41] select-none" data-sort="model">Model</th>
+              <th class="px-3 py-3 cursor-pointer hover:text-[#00ff41] select-none" data-sort="engine">Engine</th>
+              <th class="px-3 py-3">Quant / Ctx</th>
+              <th class="px-3 py-3 text-right cursor-pointer hover:text-[#00ff41] select-none" data-sort="pp">pp tok/s</th>
+              <th class="px-3 py-3 text-right cursor-pointer hover:text-[#00ff41] select-none" data-sort="tg">tg tok/s</th>
+              <th class="px-3 py-3 text-right cursor-pointer hover:text-[#00ff41] select-none" data-sort="ttft">TTFT</th>
+              <th class="px-3 py-3 text-right cursor-pointer hover:text-[#00ff41] select-none" data-sort="vramPeak">Peak VRAM</th>
+              <th class="px-3 py-3 text-right cursor-pointer hover:text-[#00ff41] select-none" data-sort="ramSpill">RAM Spill</th>
+              <th class="px-3 py-3 text-center">Quality</th>
+              <th class="px-3.5 py-3">Notes</th>
+            </tr>
+          </thead>
+          <tbody id="runsTableBody" class="divide-y divide-[#0c2913] bg-[#050d06]"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const VRAM_TOTAL_GB = 12.0;
+
+    let models = [];
+    let runs = [];
+    let selectedRunId = null;
+    let chartMode = 'tg';
+    let sortKey = 'tg';
+    let sortDir = 'desc';
+    let editingNoteId = null;
+    let isRunning = false;
+    let piBusy = false;
+    let throughputChart = null;
+    let liveHw = {
+      vramUsedGb: 0.6, sharedGb: 0, gpuUtil: 0, memUtil: 0, gfxClk: 0, memClk: 0,
+      gpuTemp: 0, hotspotTemp: 0, boardPower: 0, gfxPower: 0,
+      diskReadMBs: 0, diskWriteMBs: 0, ramUsedGb: 0, ramTotalGb: 63.9, telemetryLive: false
+    };
+    const SAMPLE_HZ = 4;
+    const MAX_SENSOR_HISTORY = 2400; // 10 minutes at 4 Hz
+    let sensorWindowSec = 180; // Default 3m visible window
+    let sensorTick = 0;
+    const sensorHistory = {
+      util: [],
+      memUtil: [],
+      boardPower: [],
+      gfxPower: [],
+      hotspot: [],
+      edge: [],
+      memClk: [],
+      vramGb: [],
+      diskTotal: [],
+      diskWrite: [],
+      sysRamGb: []
+    };
+
+    let routerStatus = { online: false, url: null, loadedModelIds: [] };
+
+    function qualityLabel(q) {
+      const up = String(q || '').toUpperCase();
+      if (up === 'PASS') return 'Pass';
+      if (up === 'FAIL') return 'Fail';
+      return 'Unrated';
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg, tone = 'info') {
+      const container = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const colors = {
+        info: 'border-[#1d6f32] bg-[#050d06] text-[#4ade80]',
+        success: 'border-[#00ff41]/70 bg-[#050d06] text-[#00ff41]',
+        warn: 'border-[#ffb000]/70 bg-[#1a1200] text-[#ffb000]'
+      };
+      el.className = `pointer-events-auto rounded-none border px-3.5 py-2 text-xs font-medium shadow-[0_0_16px_rgba(0,255,65,0.08)] transition-all ${colors[tone] || colors.info}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 3200);
+    }
+
+    async function apiJson(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        ...opts
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function renderModelsDropdown() {
+      const sel = document.getElementById('modelSelect');
+      const prev = sel.value;
+      if (!models.length) {
+        sel.innerHTML = '<option value="">No GGUFs in C:\\models</option>';
+        return;
+      }
+      sel.innerHTML = models.map(m =>
+        `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${m.quant} · ${m.sizeGb} GB)${m.loaded ? ' ★' : ''}</option>`
+      ).join('');
+      if (prev && models.some(m => m.id === prev)) sel.value = prev;
+    }
+
+    function renderHeaderBadges() {
+      const liveBadge = document.getElementById('liveStatusBadge');
+      if (liveHw.telemetryLive) {
+        liveBadge.className = 'inline-flex items-center gap-1 rounded-none border border-[#00ff41]/50 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41]';
+        liveBadge.textContent = 'Live · RX 6700 XT';
+      } else {
+        liveBadge.className = 'inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000]';
+        liveBadge.textContent = 'Telemetry Offline';
+      }
+
+      const rp = document.getElementById('routerStatusPill');
+      const startBtn = document.getElementById('startRouterBtn');
+      if (routerStatus.online) {
+        rp.className = 'inline-flex items-center gap-1 rounded-none border border-[#00ff41]/50 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41]';
+        rp.textContent = `Router Online${routerStatus.loadedModelIds?.length ? ' · ' + routerStatus.loadedModelIds[0] : ''}`;
+        startBtn.classList.add('hidden');
+      } else {
+        rp.className = 'inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000]';
+        rp.textContent = 'Router Offline (:9931)';
+        startBtn.classList.remove('hidden');
+      }
+    }
+
+    function pushSensorSample(hw) {
+      const util = Math.min(100, Math.max(0, Number(hw.gpuUtil || 0)));
+      const memUtil = Math.min(100, Math.max(0, Number(hw.memUtil || 0)));
+      const boardPower = Math.max(0, Number(hw.boardPower || 0));
+      const gfxPower = Math.max(0, Number(hw.gfxPower || 0));
+      const edge = Math.max(0, Number(hw.gpuTemp || 0));
+      const hotspot = hw.hotspotTemp > 0 ? Number(hw.hotspotTemp) : edge;
+      const memClk = Math.max(0, Number(hw.memClk || 0));
+      const vramGb = Math.min(VRAM_TOTAL_GB, Math.max(0, Number(hw.vramUsedGb || 0)));
+      const diskRead = Math.max(0, Number(hw.diskReadMBs || 0));
+      const diskWrite = Math.max(0, Number(hw.diskWriteMBs || 0));
+      const diskTotal = Number((diskRead + diskWrite).toFixed(1));
+      const sysRamGb = Math.max(0, Number(hw.ramUsedGb || 0));
+
+      const pairs = [
+        ['util', util],
+        ['memUtil', memUtil],
+        ['boardPower', boardPower],
+        ['gfxPower', gfxPower],
+        ['hotspot', hotspot],
+        ['edge', edge],
+        ['memClk', memClk],
+        ['vramGb', vramGb],
+        ['diskTotal', diskTotal],
+        ['diskWrite', diskWrite],
+        ['sysRamGb', sysRamGb]
+      ];
+      for (const [k, v] of pairs) {
+        sensorHistory[k].push(v);
+        if (sensorHistory[k].length > MAX_SENSOR_HISTORY) sensorHistory[k].shift();
+      }
+      sensorTick += 1;
+    }
+
+    function drawRollingGraph(canvasId, series, opts = {}) {
+      const canvas = document.getElementById(canvasId);
+      if (!canvas) return;
+      const w = Math.max(120, canvas.clientWidth || 240);
+      const h = Math.max(40, canvas.clientHeight || 56);
+      const dpr = window.devicePixelRatio || 1;
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#020603';
+      ctx.fillRect(0, 0, w, h);
+
+      const maxVal = opts.maxVal || 100;
+      const padTop = 3;
+      const padBot = 3;
+      const plotH = Math.max(10, h - padTop - padBot);
+      const valToY = (v) => padTop + plotH * (1 - Math.max(0, Math.min(1, v / maxVal)));
+
+      const len = series.length;
+      const maxAge = Math.max(59, sensorWindowSec);
+      const k = 20;
+      const denom = Math.log1p(maxAge / k);
+      const ageToX = (age) => w * (1 - Math.log1p(Math.max(0, age) / k) / denom);
+
+      // Horizontal percentage grid
+      ctx.strokeStyle = 'rgba(19, 66, 32, 0.55)';
+      ctx.lineWidth = 1;
+      for (const frac of [0.25, 0.5, 0.75]) {
+        const y = Math.round(padTop + plotH * frac) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+
+      // Scrolling vertical Task-Manager grid lines compressed logarithmically with age
+      const tickSec = sensorTick / SAMPLE_HZ;
+      const offset10 = tickSec % 10;
+      for (let age = offset10; age <= Math.min(60, maxAge); age += 10) {
+        const x = Math.round(ageToX(age)) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      if (maxAge > 60) {
+        const offset60 = tickSec % 60;
+        for (let age = 60 + offset60; age <= maxAge; age += 60) {
+          const x = Math.round(ageToX(age)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, h);
+          ctx.stroke();
+        }
+      }
+
+      // Optional warning threshold line
+      if (typeof opts.warnAt === 'number' && opts.warnAt > 0 && opts.warnAt < maxVal) {
+        const wy = Math.round(valToY(opts.warnAt)) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 176, 0, 0.65)';
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, wy);
+        ctx.lineTo(w, wy);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Optional visible peak reference line
+      if (typeof opts.peakAt === 'number' && opts.peakAt > 0 && opts.peakAt <= maxVal) {
+        const py = Math.round(valToY(opts.peakAt)) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 176, 0, 0.45)';
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, py);
+        ctx.lineTo(w, py);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (len === 0) return;
+
+      const wInt = Math.max(1, Math.floor(w));
+      const colMax = new Float64Array(wInt).fill(-1);
+      const colCount = new Uint16Array(wInt);
+      for (let i = 0; i < len; i++) {
+        const age = (len - 1 - i) / SAMPLE_HZ;
+        const px = Math.max(0, Math.min(wInt - 1, Math.round(ageToX(age))));
+        const val = series[i];
+        if (val > colMax[px]) colMax[px] = val;
+        colCount[px] += 1;
+      }
+
+      const strokeColor = opts.strokeColor || '#00ff41';
+      const fillRgb = opts.fillRgb || '0, 255, 65';
+
+      // Translucent area fill with density-weighted alpha
+      for (let px = 0; px < wInt; px++) {
+        if (colMax[px] < 0) continue;
+        const topY = valToY(colMax[px]);
+        const norm = Math.max(0, Math.min(1, colMax[px] / maxVal));
+        const densityBoost = colCount[px] > 1 ? Math.min(0.18, Math.log2(colCount[px]) * 0.06) : 0;
+        const alpha = Math.min(0.45, 0.12 + norm * 0.16 + densityBoost);
+        ctx.fillStyle = `rgba(${fillRgb}, ${alpha.toFixed(3)})`;
+        ctx.fillRect(px, topY, 1, h - topY);
+      }
+
+      // Optional secondary trace (e.g., Edge temp / Core power)
+      if (Array.isArray(opts.secondarySeries) && opts.secondarySeries.length === len) {
+        const secMax = new Float64Array(wInt).fill(-1);
+        for (let i = 0; i < len; i++) {
+          const age = (len - 1 - i) / SAMPLE_HZ;
+          const px = Math.max(0, Math.min(wInt - 1, Math.round(ageToX(age))));
+          if (opts.secondarySeries[i] > secMax[px]) secMax[px] = opts.secondarySeries[i];
+        }
+        ctx.save();
+        ctx.strokeStyle = 'rgba(46, 160, 67, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        let startedSec = false;
+        for (let px = 0; px < wInt; px++) {
+          if (secMax[px] < 0) continue;
+          const y = valToY(secMax[px]);
+          if (!startedSec) { ctx.moveTo(px + 0.5, y); startedSec = true; }
+          else ctx.lineTo(px + 0.5, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Primary peak-preserving line trace
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      let started = false;
+      let lastX = wInt - 0.5;
+      let lastY = valToY(series[len - 1]);
+      for (let px = 0; px < wInt; px++) {
+        if (colMax[px] < 0) continue;
+        const y = valToY(colMax[px]);
+        if (!started) { ctx.moveTo(px + 0.5, y); started = true; }
+        else ctx.lineTo(px + 0.5, y);
+        lastX = px + 0.5;
+        lastY = y;
+      }
+      ctx.stroke();
+
+      // Live tip dot
+      ctx.fillStyle = strokeColor;
+      ctx.beginPath();
+      ctx.arc(lastX, lastY, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Compact window scale indicator
+      const winLabel = `${Math.round(sensorWindowSec / 60)}m`;
+      ctx.fillStyle = 'rgba(46, 160, 67, 0.9)';
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillText(winLabel, 4, h - 4);
+    }
+
+    function visibleSeries(arr) {
+      const cap = sensorWindowSec * SAMPLE_HZ;
+      return arr.length > cap ? arr.slice(-cap) : arr;
+    }
+
+    function seriesPeak(arr, fallback = 0) {
+      return arr.length ? Math.max(...arr) : fallback;
+    }
+
+    function drawAllSensorGraphs() {
+      const memUtilNow = liveHw.memUtil || 0;
+      const hotspotNow = liveHw.hotspotTemp > 0 ? liveHw.hotspotTemp : (liveHw.gpuTemp || 0);
+      const memClkNow = liveHw.memClk || 0;
+      const vramNow = liveHw.vramUsedGb || 0;
+      const dynNow = liveHw.sharedGb || 0;
+
+      const sUtil = visibleSeries(sensorHistory.util);
+      const sMemUtil = visibleSeries(sensorHistory.memUtil);
+      const sBoardPower = visibleSeries(sensorHistory.boardPower);
+      const sGfxPower = visibleSeries(sensorHistory.gfxPower);
+      const sHotspot = visibleSeries(sensorHistory.hotspot);
+      const sEdge = visibleSeries(sensorHistory.edge);
+      const sMemClk = visibleSeries(sensorHistory.memClk);
+      const sVramGb = visibleSeries(sensorHistory.vramGb);
+      const sDiskTotal = visibleSeries(sensorHistory.diskTotal);
+      const sDiskWrite = visibleSeries(sensorHistory.diskWrite);
+      const sSysRam = visibleSeries(sensorHistory.sysRamGb);
+
+      const peakUtil = Math.round(seriesPeak(sUtil, liveHw.gpuUtil || 0));
+      const peakMemUtil = Math.round(seriesPeak(sMemUtil, memUtilNow));
+      const peakBoardPower = Math.round(seriesPeak(sBoardPower, liveHw.boardPower || 0));
+      const peakHotspot = Math.round(seriesPeak(sHotspot, hotspotNow));
+      const peakMemClk = Math.round(seriesPeak(sMemClk, memClkNow));
+      const peakVramGb = seriesPeak(sVramGb, vramNow);
+      const diskNow = Math.round((liveHw.diskReadMBs || 0) + (liveHw.diskWriteMBs || 0));
+      const peakDisk = Math.round(seriesPeak(sDiskTotal, diskNow));
+      const diskScaleMax = Math.min(3500, Math.max(500, Math.ceil((peakDisk * 1.15) / 100) * 100));
+      const ramTotal = Math.max(16, Number(liveHw.ramTotalGb || 64));
+      const sysRamNow = Number(liveHw.ramUsedGb || 0);
+      const peakSysRam = seriesPeak(sSysRam, sysRamNow);
+
+      drawRollingGraph('graphUtil', sUtil, {
+        maxVal: 100,
+        peakAt: peakUtil,
+        strokeColor: '#00ff41',
+        fillRgb: '0, 255, 65'
+      });
+      drawRollingGraph('graphMemUtil', sMemUtil, {
+        maxVal: 100,
+        warnAt: 85,
+        peakAt: peakMemUtil,
+        strokeColor: memUtilNow >= 85 ? '#00ff41' : '#10b981',
+        fillRgb: memUtilNow >= 85 ? '0, 255, 65' : '16, 185, 129'
+      });
+      drawRollingGraph('graphPower', sBoardPower, {
+        maxVal: 230,
+        peakAt: peakBoardPower,
+        secondarySeries: sGfxPower,
+        strokeColor: '#10b981',
+        fillRgb: '16, 185, 129'
+      });
+      drawRollingGraph('graphTemp', sHotspot, {
+        maxVal: 110,
+        warnAt: 100,
+        peakAt: peakHotspot,
+        secondarySeries: sEdge,
+        strokeColor: hotspotNow >= 100 ? '#ff4a4a' : '#ffb000',
+        fillRgb: hotspotNow >= 100 ? '255, 74, 74' : '255, 176, 0'
+      });
+      drawRollingGraph('graphMemClk', sMemClk, {
+        maxVal: 2000,
+        peakAt: peakMemClk,
+        strokeColor: memClkNow >= 1950 ? '#00ff41' : memClkNow >= 500 ? '#ffb000' : '#2ea043',
+        fillRgb: memClkNow >= 1950 ? '0, 255, 65' : memClkNow >= 500 ? '255, 176, 0' : '46, 160, 67'
+      });
+      drawRollingGraph('graphVramLive', sVramGb, {
+        maxVal: 12.0,
+        warnAt: 11.5,
+        peakAt: peakVramGb,
+        strokeColor: dynNow > 0.1 ? '#ff4a4a' : vramNow >= 11.5 ? '#ffb000' : '#00ff41',
+        fillRgb: dynNow > 0.1 ? '255, 74, 74' : vramNow >= 11.5 ? '255, 176, 0' : '0, 255, 65'
+      });
+      drawRollingGraph('graphDisk', sDiskTotal, {
+        maxVal: diskScaleMax,
+        peakAt: peakDisk,
+        secondarySeries: sDiskWrite,
+        strokeColor: peakDisk >= 500 ? '#00ff41' : '#4ade80',
+        fillRgb: peakDisk >= 500 ? '0, 255, 65' : '74, 222, 128'
+      });
+      drawRollingGraph('graphSysRam', sSysRam, {
+        maxVal: ramTotal,
+        warnAt: 56,
+        peakAt: peakSysRam,
+        strokeColor: sysRamNow >= 56 ? '#ffb000' : '#10b981',
+        fillRgb: sysRamNow >= 56 ? '255, 176, 0' : '16, 185, 129'
+      });
+    }
+
+    function updateLiveHardwareGauges() {
+      const util = Math.min(100, Math.max(0, liveHw.gpuUtil || 0));
+      const peakUtil = Math.round(seriesPeak(visibleSeries(sensorHistory.util), util));
+      const gfxClk = Math.max(0, Math.round(liveHw.gfxClk || 0));
+      document.getElementById('gaugeUtilVal').textContent = `${Math.round(util)}%`;
+      document.getElementById('gaugeUtilPeakVal').textContent = `${peakUtil}%`;
+      document.getElementById('gaugeGfxClkVal').textContent = `${gfxClk} MHz`;
+
+      const memUtil = Math.min(100, Math.max(0, liveHw.memUtil || 0));
+      const peakMemUtil = Math.round(seriesPeak(visibleSeries(sensorHistory.memUtil), memUtil));
+      document.getElementById('gaugeMemUtilVal').textContent = `${Math.round(memUtil)}%`;
+      document.getElementById('gaugeMemUtilPeakVal').textContent = `${peakMemUtil}%`;
+      const memUtilState = document.getElementById('gaugeMemUtilState');
+      if (memUtil >= 85) {
+        memUtilState.textContent = 'SATURATED';
+        memUtilState.className = 'text-[#00ff41] font-semibold';
+      } else if (memUtil >= 25) {
+        memUtilState.textContent = 'ACTIVE';
+        memUtilState.className = 'text-[#4ade80]';
+      } else {
+        memUtilState.textContent = 'Idle';
+        memUtilState.className = 'text-[#2ea043]';
+      }
+
+      const boardPower = Math.max(0, Math.round(liveHw.boardPower || 0));
+      const peakBoardPower = Math.round(seriesPeak(visibleSeries(sensorHistory.boardPower), boardPower));
+      const gfxPower = Math.max(0, Math.round(liveHw.gfxPower || 0));
+      document.getElementById('gaugePowerVal').textContent = `${boardPower} W`;
+      document.getElementById('gaugePowerPeakVal').textContent = `${peakBoardPower} W`;
+      document.getElementById('gaugeGfxPowerVal').textContent = `${gfxPower} W`;
+
+      const edge = Math.max(0, Math.round(liveHw.gpuTemp || 0));
+      const hotspot = liveHw.hotspotTemp > 0 ? Math.round(liveHw.hotspotTemp) : edge;
+      const peakHotspot = Math.round(seriesPeak(visibleSeries(sensorHistory.hotspot), hotspot));
+      const delta = hotspot > 0 && edge > 0 ? Math.max(0, hotspot - edge) : 0;
+      const tempValEl = document.getElementById('gaugeTempVal');
+      tempValEl.textContent = hotspot > 0 ? `${hotspot} °C` : '-- °C';
+      document.getElementById('gaugeTempPeakVal').textContent = peakHotspot > 0 ? `${peakHotspot} °C` : '-- °C';
+      const isThrottleZone = hotspot >= 100;
+      tempValEl.className = `font-mono-num font-semibold ${isThrottleZone ? 'text-[#ff4a4a]' : 'text-[#ffb000]'}`;
+      document.getElementById('gaugeEdgeTempVal').textContent = edge > 0 ? `${edge} °C` : '-- °C';
+      document.getElementById('gaugeTempDeltaVal').textContent = `Δ${delta}°C`;
+
+      const memClk = Math.max(0, Math.round(liveHw.memClk || 0));
+      const peakMemClk = Math.round(seriesPeak(visibleSeries(sensorHistory.memClk), memClk));
+      document.getElementById('gaugeMemClkVal').textContent = `${memClk} MHz`;
+      document.getElementById('gaugeMemClkPeakVal').textContent = `${peakMemClk} MHz`;
+      const memClkState = document.getElementById('gaugeMemClkState');
+      if (memClk >= 1950) {
+        memClkState.textContent = 'LOCKED 16 Gbps';
+        memClkState.className = 'text-[#00ff41] font-semibold';
+      } else if (memClk >= 500) {
+        memClkState.textContent = 'RAMPING';
+        memClkState.className = 'text-[#ffb000]';
+      } else {
+        memClkState.textContent = 'P-State Idle';
+        memClkState.className = 'text-[#2ea043]';
+      }
+
+      const vramUsed = Math.max(0, Number(liveHw.vramUsedGb || 0));
+      const peakVramGb = Math.max(0, Number(seriesPeak(visibleSeries(sensorHistory.vramGb), vramUsed)));
+      const dynShared = Math.max(0, Number(liveHw.sharedGb || 0));
+      const vramValEl = document.getElementById('gaugeVramLiveVal');
+      vramValEl.textContent = `${vramUsed.toFixed(1)} / 12.0 GB`;
+      document.getElementById('gaugeVramLivePeakVal').textContent = `${peakVramGb.toFixed(1)} GB`;
+      document.getElementById('gaugeDynVramVal').textContent = `${dynShared.toFixed(2)} GB`;
+      if (dynShared > 0.1) {
+        vramValEl.className = 'font-mono-num font-semibold text-[#ff4a4a]';
+      } else if (vramUsed >= 11.5) {
+        vramValEl.className = 'font-mono-num font-semibold text-[#ffb000]';
+      } else {
+        vramValEl.className = 'font-mono-num font-semibold text-[#00ff41]';
+      }
+
+      const diskRead = Math.max(0, Number(liveHw.diskReadMBs || 0));
+      const diskWrite = Math.max(0, Number(liveHw.diskWriteMBs || 0));
+      const diskTotal = Math.round(diskRead + diskWrite);
+      const peakDisk = Math.round(seriesPeak(visibleSeries(sensorHistory.diskTotal), diskTotal));
+      document.getElementById('gaugeDiskVal').textContent = `${diskTotal} MB/s`;
+      document.getElementById('gaugeDiskPeakVal').textContent = `${peakDisk} MB/s`;
+      document.getElementById('gaugeDiskReadVal').textContent = diskRead.toFixed(0);
+      document.getElementById('gaugeDiskWriteVal').textContent = diskWrite.toFixed(0);
+
+      const ramTotal = Math.max(16, Number(liveHw.ramTotalGb || 64));
+      const ramUsed = Math.max(0, Number(liveHw.ramUsedGb || 0));
+      const peakSysRam = Math.max(0, Number(seriesPeak(visibleSeries(sensorHistory.sysRamGb), ramUsed)));
+      const ramFree = Math.max(0, ramTotal - ramUsed);
+      const sysRamEl = document.getElementById('gaugeSysRamVal');
+      sysRamEl.textContent = `${ramUsed.toFixed(1)} / ${Math.round(ramTotal)} GB`;
+      sysRamEl.className = `font-mono-num font-semibold ${ramUsed >= 56 ? 'text-[#ffb000]' : 'text-[#10b981]'}`;
+      document.getElementById('gaugeSysRamPeakVal').textContent = `${peakSysRam.toFixed(1)} GB`;
+      document.getElementById('gaugeSysRamFreeVal').textContent = ramFree.toFixed(1);
+
+      drawAllSensorGraphs();
+      renderHeaderBadges();
+    }
+
+    function renderTelemetry(run) {
+      if (!run) {
+        const vramUsed = Math.min(VRAM_TOTAL_GB, liveHw.vramUsedGb || 0.6);
+        const pct = Math.round((vramUsed / VRAM_TOTAL_GB) * 100);
+        document.getElementById('activeInspectLabel').textContent = isRunning ? 'Benchmark in progress...' : 'Live VRAM Baseline';
+        document.getElementById('activeEngineLabel').textContent = routerStatus.loadedModelIds?.length
+          ? `Loaded in router: ${routerStatus.loadedModelIds[0]}`
+          : 'No active benchmark selected';
+        document.getElementById('vramUsedValue').textContent = vramUsed.toFixed(1);
+        document.getElementById('vramPctValue').textContent = pct + '%';
+        document.getElementById('barOs').style.width = pct + '%';
+        document.getElementById('barWeights').style.width = '0%';
+        document.getElementById('barKv').style.width = '0%';
+        document.getElementById('legendOs').textContent = vramUsed.toFixed(1) + ' GB';
+        document.getElementById('legendWeights').textContent = '0.0 GB';
+        document.getElementById('legendKv').textContent = '0.0 GB';
+        const badge = document.getElementById('vramStatusBadge');
+        badge.className = 'inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#020603] px-2.5 py-0.5 text-xs font-medium text-[#2ea043]';
+        badge.textContent = isRunning ? 'Running' : 'Idle';
+        document.getElementById('spillBox').className = 'mt-4 rounded-none border border-[#134220] bg-[#020603] px-3.5 py-2.5 flex items-center justify-between gap-3';
+        document.getElementById('spillIcon').className = 'w-4 h-4 text-[#2ea043] shrink-0';
+        document.getElementById('spillTitle').textContent = 'Live GDDR6 Baseline';
+        document.getElementById('spillDesc').textContent = `${(VRAM_TOTAL_GB - vramUsed).toFixed(1)} GB dedicated VRAM free for next sequential run.`;
+        document.getElementById('spillGbValue').textContent = `${(liveHw.sharedGb || 0).toFixed(1)} GB`;
+        document.getElementById('spillGbValue').className = 'font-mono-num text-sm font-semibold text-[#2ea043] shrink-0';
+        if (!isRunning) {
+          document.getElementById('kpiTg').textContent = '0.0';
+          document.getElementById('kpiPp').textContent = '0';
+          document.getElementById('kpiTtft').textContent = '0';
+          document.getElementById('kpiLoad').textContent = '0.0';
+          document.getElementById('loadStatePill').textContent = 'Idle';
+        }
+        return;
+      }
+
+      document.getElementById('activeInspectLabel').textContent = `Inspecting: ${run.model} (${run.quant})`;
+      document.getElementById('activeEngineLabel').textContent = `${run.engine} · ${run.quant} · ${Number(run.ctx).toLocaleString()} ctx`;
+      const vramUsed = Math.min(VRAM_TOTAL_GB, Number(run.vramPeak || 0));
+      const pct = Math.round((vramUsed / VRAM_TOTAL_GB) * 100);
+      const kvAllocated = Math.min(Number(run.kvGb || 0), VRAM_TOTAL_GB);
+      const weightsInVram = Math.min(Number(run.weightsGb || 0), Math.max(0, vramUsed - kvAllocated));
+      const osGb = Math.max(0.2, Number((vramUsed - weightsInVram - kvAllocated).toFixed(1)));
+
+      document.getElementById('vramUsedValue').textContent = vramUsed.toFixed(1);
+      document.getElementById('vramPctValue').textContent = pct + '%';
+      document.getElementById('barOs').style.width = ((osGb / VRAM_TOTAL_GB) * 100).toFixed(1) + '%';
+      document.getElementById('barWeights').style.width = ((weightsInVram / VRAM_TOTAL_GB) * 100).toFixed(1) + '%';
+      document.getElementById('barKv').style.width = ((kvAllocated / VRAM_TOTAL_GB) * 100).toFixed(1) + '%';
+      document.getElementById('legendOs').textContent = osGb.toFixed(1) + ' GB';
+      document.getElementById('legendWeights').textContent = weightsInVram.toFixed(1) + ' GB';
+      document.getElementById('legendKv').textContent = kvAllocated.toFixed(1) + ' GB';
+
+      const badge = document.getElementById('vramStatusBadge');
+      const spillBox = document.getElementById('spillBox');
+      const spillIcon = document.getElementById('spillIcon');
+      const spillTitle = document.getElementById('spillTitle');
+      const spillDesc = document.getElementById('spillDesc');
+      const spillVal = document.getElementById('spillGbValue');
+
+      if (run.ramSpill > 0.1) {
+        badge.className = 'inline-flex items-center gap-1.5 rounded-none border border-[#ff4a4a]/60 bg-[#1f0909] px-2.5 py-0.5 text-xs font-medium text-[#ff4a4a]';
+        badge.textContent = 'RAM Spillover';
+        spillBox.className = 'mt-4 rounded-none border border-[#ff4a4a]/50 bg-[#1f0909]/80 px-3.5 py-2.5 flex items-center justify-between gap-3';
+        spillIcon.className = 'w-4 h-4 text-[#ff4a4a] shrink-0';
+        spillTitle.textContent = 'System RAM Offload Active';
+        spillDesc.textContent = 'Model exceeds 12 GB VRAM; decode speed is limited by PCIe bandwidth.';
+        spillVal.textContent = '+' + Number(run.ramSpill).toFixed(1) + ' GB';
+        spillVal.className = 'font-mono-num text-sm font-semibold text-[#ff4a4a] shrink-0';
+      } else if (vramUsed >= 11.5) {
+        badge.className = 'inline-flex items-center gap-1.5 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-xs font-medium text-[#ffb000]';
+        badge.textContent = 'Near 12 GB Ceiling';
+        spillBox.className = 'mt-4 rounded-none border border-[#ffb000]/50 bg-[#1a1200]/80 px-3.5 py-2.5 flex items-center justify-between gap-3';
+        spillIcon.className = 'w-4 h-4 text-[#ffb000] shrink-0';
+        spillTitle.textContent = 'Tight VRAM Headroom';
+        spillDesc.textContent = `Only ${(VRAM_TOTAL_GB - vramUsed).toFixed(1)} GB left; larger context windows may spill to RAM.`;
+        spillVal.textContent = '0.0 GB';
+        spillVal.className = 'font-mono-num text-sm font-semibold text-[#ffb000] shrink-0';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 rounded-none border border-[#00ff41]/50 bg-[#0d3316] px-2.5 py-0.5 text-xs font-medium text-[#00ff41]';
+        badge.textContent = 'Fits in VRAM';
+        spillBox.className = 'mt-4 rounded-none border border-[#134220] bg-[#020603] px-3.5 py-2.5 flex items-center justify-between gap-3';
+        spillIcon.className = 'w-4 h-4 text-[#00ff41] shrink-0';
+        spillTitle.textContent = 'No System RAM Spillover';
+        spillDesc.textContent = `${Math.max(0, VRAM_TOTAL_GB - vramUsed).toFixed(1)} GB free GDDR6 headroom remaining.`;
+        spillVal.textContent = '0.0 GB';
+        spillVal.className = 'font-mono-num text-sm font-semibold text-[#00ff41] shrink-0';
+      }
+
+      document.getElementById('kpiTg').textContent = Number(run.tg || 0).toFixed(1);
+      document.getElementById('kpiPp').textContent = Math.round(run.pp || 0).toLocaleString();
+      document.getElementById('kpiTtft').textContent = Math.round(run.ttft || 0).toLocaleString();
+      document.getElementById('kpiLoad').textContent = Number(run.loadSec || 0).toFixed(1);
+      document.getElementById('loadStatePill').textContent = run.loadState === 'warm' ? 'Warm Resident' : 'Cold Load';
+      document.getElementById('logEngineName').textContent = engineProcName(run.engine);
+    }
+
+    function renderChart() {
+      const ctx = document.getElementById('throughputChart').getContext('2d');
+      const labels = runs.map(r => `${r.model} (${r.engine.replace('llama.cpp ', '')})`);
+      const values = runs.map(r => (chartMode === 'tg' ? r.tg : r.pp));
+      const bgColors = runs.map(r => r.id === selectedRunId
+        ? (chartMode === 'tg' ? 'rgba(0, 255, 65, 0.88)' : 'rgba(16, 185, 129, 0.90)')
+        : (chartMode === 'tg' ? 'rgba(0, 255, 65, 0.28)' : 'rgba(16, 185, 129, 0.30)'));
+      const borderColors = runs.map(r => r.id === selectedRunId
+        ? (chartMode === 'tg' ? '#00ff41' : '#34d399')
+        : (chartMode === 'tg' ? '#1d6f32' : '#134220'));
+
+      if (throughputChart) {
+        throughputChart.data.labels = labels;
+        throughputChart.data.datasets[0].data = values;
+        throughputChart.data.datasets[0].backgroundColor = bgColors;
+        throughputChart.data.datasets[0].borderColor = borderColors;
+        throughputChart.update();
+        return;
+      }
+
+      throughputChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: 'Throughput (tok/s)',
+            data: values,
+            backgroundColor: bgColors,
+            borderColor: borderColors,
+            borderWidth: 1,
+            borderRadius: 0,
+            maxBarThickness: 32
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#030804',
+              borderColor: '#134220',
+              borderWidth: 1,
+              titleColor: '#00ff41',
+              bodyColor: '#4ade80'
+            }
+          },
+          scales: {
+            x: { ticks: { color: '#2ea043', font: { family: 'JetBrains Mono', size: 10 }, maxRotation: 25, minRotation: 0 }, grid: { display: false } },
+            y: { ticks: { color: '#2ea043', font: { family: 'JetBrains Mono', size: 10 } }, grid: { color: 'rgba(19, 66, 32, 0.45)' }, beginAtZero: true }
+          },
+          onClick: (_, elements) => {
+            if (elements.length > 0 && runs[elements[0].index]) {
+              selectedRunId = runs[elements[0].index].id;
+              renderAll();
+            }
+          }
+        }
+      });
+    }
+
+    function renderTable() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const eng = document.getElementById('filterEngine').value;
+      const qual = document.getElementById('filterQuality').value;
+      const filtered = runs.filter(r =>
+        (eng === 'all' || r.engine === eng) &&
+        (qual === 'all' || qualityLabel(r.quality) === qual) &&
+        (!q || `${r.model} ${r.engine} ${r.quant} ${r.note}`.toLowerCase().includes(q))
+      ).sort((a, b) => {
+        const av = a[sortKey], bv = b[sortKey];
+        return typeof av === 'number' && typeof bv === 'number'
+          ? (sortDir === 'asc' ? av - bv : bv - av)
+          : (sortDir === 'asc' ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av)));
+      });
+
+      const tbody = document.getElementById('runsTableBody');
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-8 text-center text-[#2ea043]">No recorded benchmark runs yet. Click Run Test above to benchmark a local model.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(r => {
+        const isSelected = r.id === selectedRunId;
+        const ql = qualityLabel(r.quality);
+        const qualClasses = ql === 'Pass'
+          ? 'border-[#00ff41]/50 bg-[#0d3316] text-[#00ff41]'
+          : ql === 'Fail'
+          ? 'border-[#ff4a4a]/60 bg-[#1f0909] text-[#ff4a4a]'
+          : 'border-[#134220] bg-[#020603] text-[#2ea043]';
+        const vramClass = r.ramSpill > 0.1 ? 'text-[#ff4a4a] font-semibold' : r.vramPeak >= 11.5 ? 'text-[#ffb000] font-semibold' : 'text-[#4ade80]';
+        return `<tr data-row-id="${escapeHtml(r.id)}" class="cursor-pointer transition ${isSelected ? 'bg-[#0e3418]' : 'hover:bg-[#081f0e]'}"><td class="px-3.5 py-2.5 font-medium ${isSelected ? 'text-[#00ff41]' : 'text-[#4ade80]'} whitespace-nowrap"><div class="flex items-center gap-2"><span class="h-2 w-2 rounded-none ${isSelected ? 'bg-[#00ff41]' : 'bg-transparent'}"></span>${escapeHtml(r.model)}</div></td><td class="px-3 py-2.5 text-[#2ea043] whitespace-nowrap">${escapeHtml(r.engine)}</td><td class="px-3 py-2.5 font-mono-num text-[#2ea043] whitespace-nowrap">${escapeHtml(r.quant)} · ${(r.ctx / 1024).toFixed(0)}K</td><td class="px-3 py-2.5 text-right font-mono-num text-[#10b981]">${Math.round(r.pp).toLocaleString()}</td><td class="px-3 py-2.5 text-right font-mono-num font-bold text-[#00ff41]">${Number(r.tg).toFixed(1)}</td><td class="px-3 py-2.5 text-right font-mono-num text-[#4ade80]">${Math.round(r.ttft)} ms</td><td class="px-3 py-2.5 text-right font-mono-num ${vramClass}">${Number(r.vramPeak).toFixed(1)} GB</td><td class="px-3 py-2.5 text-right font-mono-num ${r.ramSpill > 0.1 ? 'text-[#ff4a4a]' : 'text-[#2ea043]'}">${r.ramSpill > 0.1 ? '+' + Number(r.ramSpill).toFixed(1) + ' GB' : '—'}</td><td class="px-3 py-2.5 text-center"><button type="button" data-quality-id="${escapeHtml(r.id)}" class="inline-flex items-center rounded-none border px-2.5 py-0.5 text-[11px] font-medium transition hover:brightness-110 ${qualClasses}">${ql}</button></td><td class="px-3.5 py-2.5 text-[#2ea043] max-w-xs"><div class="flex items-center justify-between gap-2"><span class="truncate">${escapeHtml(r.note || 'Add note...')}</span><button type="button" data-note-id="${escapeHtml(r.id)}" class="text-[#2ea043] hover:text-[#00ff41] shrink-0 p-1" title="Edit note"><i data-lucide="pencil" class="w-3 h-3"></i></button></div></td></tr>`;
+      }).join('');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function renderAll() {
+      renderHeaderBadges();
+      renderTelemetry(runs.find(r => r.id === selectedRunId) || null);
+      updateLiveHardwareGauges();
+      renderTable();
+      renderChart();
+    }
+
+    document.getElementById('startRouterBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('startRouterBtn');
+      btn.disabled = true;
+      btn.textContent = 'Starting...';
+      try {
+        const res = await apiJson('/api/router/start', { method: 'POST', body: '{}' });
+        routerStatus = res;
+        showToast(`Router online at ${res.url}`, 'success');
+        const m = await apiJson('/api/models');
+        models = m.models || models;
+        renderModelsDropdown();
+        renderHeaderBadges();
+      } catch (err) {
+        showToast(`Router start failed: ${err.message}`, 'warn');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Start Router';
+      }
+    });
+
+    document.getElementById('runBenchBtn').addEventListener('click', async () => {
+      if (isRunning) return;
+      const modelId = document.getElementById('modelSelect').value;
+      const quant = document.getElementById('quantSelect').value;
+      const ctx = parseInt(document.getElementById('ctxSelect').value, 10);
+      const engine = document.getElementById('engineSelect').value;
+      const vramGuard = document.getElementById('vramGuardToggle').checked;
+
+      isRunning = true;
+      document.getElementById('runBenchBtn').disabled = true;
+      document.getElementById('runProgressWrap').classList.remove('hidden');
+      document.getElementById('runProgressBar').style.width = '18%';
+      document.getElementById('runStatusText').textContent = `Running ${modelId || 'model'} on ${engine}...`;
+
+      try {
+        const res = await apiJson('/api/bench/run', {
+          method: 'POST',
+          body: JSON.stringify({ modelId, quant, ctx, engine, vramGuard, maxTokens: 192 })
+        });
+        const newRun = res.run;
+        selectedRunId = newRun.id;
+        showToast(`Logged ${newRun.model} (${newRun.tg} tok/s)`, newRun.ramSpill > 0.1 ? 'warn' : 'success');
+        appendPiMsg(
+          'pi',
+          `Logged ${newRun.model} (${newRun.engine}): ${Number(newRun.tg).toFixed(1)} tok/s decode, ${Math.round(newRun.pp)} tok/s prefill, ${Math.round(newRun.ttft)} ms TTFT, ${Number(newRun.vramPeak).toFixed(1)} GiB peak VRAM (${newRun.ramSpill > 0.1 ? '+' + Number(newRun.ramSpill).toFixed(1) + ' GiB RAM spill' : '0.0 GiB spill'}).`,
+          newRun.ramSpill > 0.1 ? 'amber' : 'main'
+        );
+      } catch (err) {
+        showToast(`Benchmark failed: ${err.message}`, 'warn');
+        appendPiMsg('pi', `Benchmark failed: ${err.message}`, 'amber');
+      } finally {
+        isRunning = false;
+        document.getElementById('runBenchBtn').disabled = false;
+        document.getElementById('runProgressWrap').classList.add('hidden');
+        document.getElementById('runProgressBar').style.width = '0%';
+        document.getElementById('runStatusText').textContent = 'Idle · Ready for next test';
+        renderAll();
+      }
+    });
+
+    document.getElementById('unloadVramBtn').addEventListener('click', async () => {
+      try {
+        const res = await apiJson('/api/vram/unload', { method: 'POST', body: '{}' });
+        selectedRunId = null;
+        if (res.hardware) liveHw = res.hardware;
+        renderAll();
+        showToast('VRAM unloaded to idle baseline', 'info');
+      } catch (err) {
+        showToast(`Unload failed: ${err.message}`, 'warn');
+      }
+    });
+
+    document.getElementById('chartModeTg').addEventListener('click', () => {
+      chartMode = 'tg';
+      document.getElementById('chartModeTg').className = 'rounded-none bg-[#0e3418] border border-[#00ff41]/50 px-2.5 py-1 font-medium text-[#00ff41] transition';
+      document.getElementById('chartModePp').className = 'rounded-none border border-transparent px-2.5 py-1 font-medium text-[#2ea043] hover:text-[#4ade80] transition';
+      renderChart();
+    });
+    document.getElementById('chartModePp').addEventListener('click', () => {
+      chartMode = 'pp';
+      document.getElementById('chartModePp').className = 'rounded-none bg-[#0e3418] border border-[#00ff41]/50 px-2.5 py-1 font-medium text-[#00ff41] transition';
+      document.getElementById('chartModeTg').className = 'rounded-none border border-transparent px-2.5 py-1 font-medium text-[#2ea043] hover:text-[#4ade80] transition';
+      renderChart();
+    });
+
+    document.getElementById('searchInput').addEventListener('input', renderTable);
+    document.getElementById('filterEngine').addEventListener('change', renderTable);
+    document.getElementById('filterQuality').addEventListener('change', renderTable);
+
+    document.getElementById('clearRunsBtn').addEventListener('click', async () => {
+      try {
+        await apiJson('/api/runs/clear', { method: 'POST', body: '{}' });
+        selectedRunId = null;
+        showToast('Cleared saved benchmark runs', 'info');
+      } catch (err) {
+        showToast(`Clear failed: ${err.message}`, 'warn');
+      }
+    });
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const headers = ['id','model','engine','quant','ctx','pp_tok_s','tg_tok_s','ttft_ms','vram_peak_gb','ram_spill_gb','gpu_util_pct','temp_c','power_w','quality','note'];
+      const rows = runs.map(r => [r.id,r.model,r.engine,r.quant,r.ctx,r.pp,r.tg,r.ttft,r.vramPeak,r.ramSpill,r.gpuUtil,r.tempC,r.powerW,r.quality,`"${String(r.note||'').replace(/"/g,'""')}"`].join(','));
+      const blob = new Blob([[headers.join(','),...rows].join('\n')], { type: 'text/csv' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rx6700xt_llm_bench.csv'; a.click();
+    });
+
+    document.getElementById('exportJsonBtn').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(runs, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rx6700xt_llm_bench.json'; a.click();
+    });
+
+    document.getElementById('importJsonBtn').addEventListener('click', () => document.getElementById('importJsonInput').click());
+    document.getElementById('importJsonInput').addEventListener('change', (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const p = JSON.parse(reader.result);
+          const res = await apiJson('/api/runs/import', { method: 'POST', body: JSON.stringify(p) });
+          selectedRunId = res.runs?.[0]?.id || null;
+          showToast(`Imported ${res.count} runs`, 'success');
+        } catch (err) {
+          showToast(`Import failed: ${err.message}`, 'warn');
+        }
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    });
+
+    document.getElementById('runsTableBody').addEventListener('click', async (e) => {
+      const qb = e.target.closest('[data-quality-id]');
+      if (qb) {
+        e.stopPropagation();
+        const id = qb.getAttribute('data-quality-id');
+        const r = runs.find(x => x.id === id);
+        if (r) {
+          const order = ['PASS', 'FAIL', '----'];
+          const nextQ = order[(order.indexOf(String(r.quality).toUpperCase()) + 1) % order.length];
+          try {
+            await apiJson(`/api/runs/${encodeURIComponent(id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ quality: nextQ })
+            });
+          } catch (err) { showToast(err.message, 'warn'); }
+        }
+        return;
+      }
+      const nb = e.target.closest('[data-note-id]');
+      if (nb) {
+        e.stopPropagation();
+        const r = runs.find(x => x.id === nb.getAttribute('data-note-id'));
+        if (r) {
+          editingNoteId = r.id;
+          document.getElementById('noteModalSubtitle').textContent = `${r.model} · ${r.engine}`;
+          document.getElementById('noteModalInput').value = r.note || '';
+          document.getElementById('noteModal').classList.remove('hidden');
+          document.getElementById('noteModal').classList.add('flex');
+        }
+        return;
+      }
+      const row = e.target.closest('tr[data-row-id]');
+      if (row) {
+        selectedRunId = row.getAttribute('data-row-id');
+        const r = runs.find(x => x.id === selectedRunId);
+        if (r) {
+          appendServerLog(`[${nowStamp()}] I inspect: ${r.model} (${r.engine}) | pp = ${Math.round(r.pp)} t/s | tg = ${Number(r.tg).toFixed(2)} t/s | vram = ${Number(r.vramPeak).toFixed(1)}G`, 'dim');
+        }
+        renderAll();
+      }
+    });
+
+    document.querySelectorAll('th[data-sort]').forEach(th => th.addEventListener('click', () => {
+      const k = th.getAttribute('data-sort');
+      if (sortKey === k) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+      else { sortKey = k; sortDir = 'desc'; }
+      renderTable();
+    }));
+
+    document.getElementById('closeNoteModal').addEventListener('click', () => { document.getElementById('noteModal').classList.add('hidden'); document.getElementById('noteModal').classList.remove('flex'); });
+    document.getElementById('cancelNoteBtn').addEventListener('click', () => { document.getElementById('noteModal').classList.add('hidden'); document.getElementById('noteModal').classList.remove('flex'); });
+    document.getElementById('saveNoteBtn').addEventListener('click', async () => {
+      if (!editingNoteId) return;
+      try {
+        await apiJson(`/api/runs/${encodeURIComponent(editingNoteId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ note: document.getElementById('noteModalInput').value.trim() })
+        });
+        showToast('Note saved', 'success');
+      } catch (err) { showToast(err.message, 'warn'); }
+      document.getElementById('noteModal').classList.add('hidden');
+      document.getElementById('noteModal').classList.remove('flex');
+    });
+
+    function connectSSE() {
+      const es = new EventSource('/api/stream');
+      es.addEventListener('init', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (Array.isArray(d.models)) { models = d.models; renderModelsDropdown(); }
+        if (Array.isArray(d.runs)) {
+          runs = d.runs;
+          if (!selectedRunId && runs[0]) selectedRunId = runs[0].id;
+        }
+        if (d.hardware) liveHw = d.hardware;
+        if (d.router) routerStatus = d.router;
+        if (Array.isArray(d.gpuHistory) && sensorHistory.util.length === 0) {
+          const n = d.gpuHistory.length;
+          const vHist = Array.isArray(d.vramHistory) ? d.vramHistory : [];
+          const edgeSeed = Math.max(0, Number(liveHw.gpuTemp || 0));
+          const hotSeed = liveHw.hotspotTemp > 0 ? Number(liveHw.hotspotTemp) : edgeSeed;
+          for (let i = 0; i < n; i++) {
+            sensorHistory.util.push(Math.min(100, Math.max(0, Number(d.gpuHistory[i] || 0))));
+            const vPct = typeof vHist[i] === 'number' ? vHist[i] : 0;
+            sensorHistory.vramGb.push(Math.min(VRAM_TOTAL_GB, Math.max(0, (vPct / 100) * VRAM_TOTAL_GB)));
+            sensorHistory.memUtil.push(Math.min(100, Math.max(0, Number(liveHw.memUtil || 0))));
+            sensorHistory.boardPower.push(Math.max(0, Number(liveHw.boardPower || 0)));
+            sensorHistory.gfxPower.push(Math.max(0, Number(liveHw.gfxPower || 0)));
+            sensorHistory.hotspot.push(hotSeed);
+            sensorHistory.edge.push(edgeSeed);
+            sensorHistory.memClk.push(Math.max(0, Number(liveHw.memClk || 0)));
+            sensorHistory.diskTotal.push(Math.max(0, Number((liveHw.diskReadMBs || 0) + (liveHw.diskWriteMBs || 0))));
+            sensorHistory.diskWrite.push(Math.max(0, Number(liveHw.diskWriteMBs || 0)));
+            sensorHistory.sysRamGb.push(Math.max(0, Number(liveHw.ramUsedGb || 0)));
+          }
+          sensorTick += n;
+        }
+        if (Array.isArray(d.logs)) {
+          const logBox = document.getElementById('serverLogOutput');
+          if (logBox) logBox.innerHTML = '';
+          d.logs.forEach(entry => appendServerLog(entry.line, entry.tone));
+        }
+        if (d.piSession) renderPiSession(d.piSession);
+        renderAll();
+      });
+
+      es.addEventListener('pi_session', (ev) => {
+        renderPiSession(JSON.parse(ev.data));
+      });
+
+      es.addEventListener('log', (ev) => {
+        const d = JSON.parse(ev.data);
+        appendServerLog(d.line, d.tone);
+      });
+
+      es.addEventListener('telemetry', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (d.hardware) liveHw = d.hardware;
+        pushSensorSample(liveHw);
+        updateLiveHardwareGauges();
+        if (!selectedRunId || isRunning) {
+          const vramUsed = Math.min(VRAM_TOTAL_GB, liveHw.vramUsedGb || 0.6);
+          const pct = Math.round((vramUsed / VRAM_TOTAL_GB) * 100);
+          document.getElementById('vramUsedValue').textContent = vramUsed.toFixed(1);
+          document.getElementById('vramPctValue').textContent = pct + '%';
+        }
+      });
+
+      es.addEventListener('bench_progress', (ev) => {
+        const d = JSON.parse(ev.data);
+        document.getElementById('kpiTg').textContent = Number(d.tg || 0).toFixed(1);
+        document.getElementById('runStatusText').textContent = `Running ${d.modelId} · ${d.nGen} tok · ${Number(d.tg).toFixed(1)} tok/s`;
+        const pct = Math.min(95, Math.max(20, Math.round((d.nGen / 192) * 100)));
+        document.getElementById('runProgressBar').style.width = `${pct}%`;
+      });
+
+      es.addEventListener('bench_complete', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (d.run) selectedRunId = d.run.id;
+      });
+
+      es.addEventListener('runs_updated', (ev) => {
+        const d = JSON.parse(ev.data);
+        if (Array.isArray(d.runs)) {
+          runs = d.runs;
+          if (selectedRunId && !runs.some(r => r.id === selectedRunId)) {
+            selectedRunId = runs[0]?.id || null;
+          }
+          renderAll();
+        }
+      });
+
+      es.addEventListener('router_status', (ev) => {
+        routerStatus = JSON.parse(ev.data);
+        renderHeaderBadges();
+        try {
+          apiJson('/api/models').then(m => {
+            models = m.models || models;
+            renderModelsDropdown();
+          }).catch(() => {});
+        } catch {}
+      });
+    }
+
+    function engineProcName(engine) {
+      if (engine === 'Strata') return 'strata-runner';
+      if (engine === 'Strata-HotRod') return 'strata-hotrod';
+      if (engine === 'PROMETHEVS') return 'v41_serve2_BF';
+      return 'llama-server';
+    }
+
+    function appendServerLog(line, tone = 'main') {
+      const box = document.getElementById('serverLogOutput');
+      if (!box) return;
+      const div = document.createElement('div');
+      const cls = tone === 'bright'
+        ? 'text-[#00ff41]'
+        : tone === 'amber'
+        ? 'text-[#ffb000]'
+        : tone === 'dim'
+        ? 'text-[#2ea043]'
+        : 'text-[#4ade80]';
+      div.className = `${cls} whitespace-pre-wrap break-all`;
+      div.textContent = line;
+      box.appendChild(div);
+      while (box.children.length > 150) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+
+      const m = String(line).match(/tg = ([\d.]+) t\/s,\s*tg_3s = ([\d.]+) t\/s/);
+      if (m) {
+        document.getElementById('logLiveTps').textContent = `tg = ${m[1]} t/s · tg_3s = ${m[2]} t/s`;
+      }
+    }
+
+    function renderPiSession(sess) {
+      if (!sess) return;
+      const used = Math.max(0, Number(sess.usedTokens || 0));
+      const win = Math.max(1, Number(sess.contextWindow || 32768));
+      const turns = Math.max(0, Number(sess.turns || 0));
+      const pct = Math.min(100, Math.max(0, Number(sess.pct ?? ((used / win) * 100))));
+      const valEl = document.getElementById('piCtxVal');
+      const barEl = document.getElementById('piCtxBar');
+      if (valEl) {
+        valEl.textContent = `${used.toLocaleString()} / ${win.toLocaleString()} (${pct.toFixed(1)}%) · ${turns} ${turns === 1 ? 'turn' : 'turns'}`;
+      }
+      if (barEl) {
+        barEl.style.width = `${pct.toFixed(1)}%`;
+        barEl.className = `h-full bar-transition ${pct >= 85 ? 'bg-[#ff4a4a]' : pct >= 65 ? 'bg-[#ffb000]' : 'bg-[#00ff41]'}`;
+      }
+    }
+
+    function nowStamp() {
+      return new Date().toTimeString().slice(0, 8);
+    }
+
+    function appendPiMsg(sender, text, tone = 'main') {
+      const box = document.getElementById('piTranscript');
+      if (!box) return;
+      const wrap = document.createElement('div');
+      if (sender === 'user') {
+        wrap.innerHTML = `<span class="text-[#00ff41] font-bold">&gt; you:</span> <span class="text-[#00ff41] [overflow-wrap:anywhere]">${escapeHtml(text)}</span>`;
+      } else {
+        const cls = tone === 'amber' ? 'text-[#ffb000]' : 'text-[#4ade80]';
+        wrap.innerHTML = `<div class="text-[#2ea043] text-[10px]">[${nowStamp()}] pi-agent</div><div class="${cls} whitespace-pre-wrap [overflow-wrap:anywhere]">${escapeHtml(text)}</div>`;
+      }
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function handlePiCommand(raw) {
+      const txt = raw.trim();
+      if (!txt) return;
+      appendPiMsg('user', txt);
+      const low = txt.toLowerCase();
+
+      if (low === '/help' || low === 'help') {
+        appendPiMsg('pi', 'Slash commands: /new (reset Pi session) · /run · /abort · /unload · /router · /slots · /note <text> · /export · /cls\nFreeform prompts run in a persistent multi-turn Pi Agent 1.5.2 session with tools ON.');
+        return;
+      }
+      if (low === '/new' || low === '/reset') {
+        try {
+          const res = await apiJson('/api/pi/reset', { method: 'POST', body: '{}' });
+          const box = document.getElementById('piTranscript');
+          if (box) box.innerHTML = '';
+          renderPiSession(res.session);
+          appendPiMsg('pi', 'Started fresh Pi session (0 tokens).');
+        } catch (e) {
+          appendPiMsg('pi', `Reset failed: ${e.message}`, 'amber');
+        }
+        return;
+      }
+      if (low === '/cls' || low === '/clear') {
+        const box = document.getElementById('piTranscript');
+        if (box) box.innerHTML = '';
+        appendPiMsg('pi', 'Terminal cleared. Type /help for commands.');
+        return;
+      }
+      if (low === '/run' || low === 'run') {
+        if (isRunning) {
+          appendPiMsg('pi', 'A benchmark run is already in progress.', 'amber');
+        } else {
+          document.getElementById('runBenchBtn').click();
+        }
+        return;
+      }
+      if (low === '/abort') {
+        try {
+          await apiJson('/api/bench/abort', { method: 'POST', body: '{}' });
+          appendPiMsg('pi', 'Abort signal sent to active benchmark.', 'amber');
+        } catch (e) {
+          appendPiMsg('pi', e.message, 'amber');
+        }
+        return;
+      }
+      if (low === '/unload' || low === 'unload') {
+        document.getElementById('unloadVramBtn').click();
+        appendPiMsg('pi', 'Requested VRAM unload to idle baseline.');
+        return;
+      }
+      if (low === '/router') {
+        if (routerStatus.online) {
+          const loadedTxt = routerStatus.loadedModelIds?.length ? routerStatus.loadedModelIds.join(', ') : 'none';
+          appendPiMsg('pi', `Router already online at ${routerStatus.url} (loaded: ${loadedTxt}).`);
+          return;
+        }
+        appendPiMsg('pi', 'Starting llama.cpp router on port 9931...');
+        try {
+          const res = await apiJson('/api/router/start', { method: 'POST', body: '{}' });
+          routerStatus = res;
+          const m = await apiJson('/api/models');
+          models = m.models || models;
+          renderModelsDropdown();
+          renderHeaderBadges();
+          appendPiMsg('pi', `Router online at ${res.url} (${res.models?.length || 0} models).`);
+        } catch (err) {
+          appendPiMsg('pi', `Router start failed: ${err.message}`, 'amber');
+        }
+        return;
+      }
+      if (low === '/slots') {
+        try {
+          const s = await apiJson('/api/slots');
+          appendPiMsg('pi', s.online ? `Router slots (${s.model || 'none'}): ${JSON.stringify(s.slots)}` : 'Router offline.');
+        } catch (e) {
+          appendPiMsg('pi', e.message, 'amber');
+        }
+        return;
+      }
+      if (low === '/export') {
+        document.getElementById('exportCsvBtn').click();
+        appendPiMsg('pi', `Exported ${runs.length} runs to rx6700xt_llm_bench.csv.`);
+        return;
+      }
+      if (low.startsWith('/note ')) {
+        const active = runs.find(r => r.id === selectedRunId);
+        if (!active) {
+          appendPiMsg('pi', 'Select a run in Zone 3 first before adding a note.', 'amber');
+          return;
+        }
+        try {
+          const note = txt.slice(6).trim();
+          await apiJson(`/api/runs/${encodeURIComponent(active.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ note })
+          });
+          appendPiMsg('pi', `Saved note on ${active.model}: "${note}"`);
+        } catch (e) {
+          appendPiMsg('pi', `Note update failed: ${e.message}`, 'amber');
+        }
+        return;
+      }
+
+      if (piBusy) {
+        appendPiMsg('pi', 'Pi Agent is still finishing the previous request...', 'amber');
+        return;
+      }
+
+      piBusy = true;
+      const statusEl = document.getElementById('piStatus');
+      statusEl.textContent = 'pi agent thinking...';
+      statusEl.className = 'text-xs font-mono-num text-[#ffb000]';
+
+      try {
+        const res = await apiJson('/api/pi/ask', {
+          method: 'POST',
+          body: JSON.stringify({
+            prompt: txt,
+            selectedRunId
+          })
+        });
+        statusEl.textContent = `ready · pi model: ${res.model}`;
+        if (res.session) renderPiSession(res.session);
+        appendPiMsg('pi', `[${res.model} · ${(res.durationMs / 1000).toFixed(1)}s]\n${res.reply}`);
+      } catch (err) {
+        appendPiMsg('pi', `Pi Agent error: ${err.message}`, 'amber');
+      } finally {
+        piBusy = false;
+        if (statusEl.textContent.startsWith('pi agent thinking')) {
+          statusEl.textContent = 'tools: ON · /help for commands';
+        }
+        statusEl.className = 'text-xs font-mono-num text-[#2ea043]';
+      }
+    }
+
+    document.getElementById('piForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('piInput');
+      const val = input.value;
+      input.value = '';
+      handlePiCommand(val);
+    });
+
+    document.getElementById('resetPiSessionBtn').addEventListener('click', async () => {
+      try {
+        const res = await apiJson('/api/pi/reset', { method: 'POST', body: '{}' });
+        const box = document.getElementById('piTranscript');
+        if (box) box.innerHTML = '';
+        renderPiSession(res.session);
+        appendPiMsg('pi', 'Started fresh Pi session (0 tokens).');
+      } catch (e) {
+        appendPiMsg('pi', `Reset failed: ${e.message}`, 'amber');
+      }
+    });
+
+    document.getElementById('clearPiLogBtn').addEventListener('click', () => {
+      const box = document.getElementById('piTranscript');
+      if (box) box.innerHTML = '';
+      appendPiMsg('pi', 'Terminal cleared. Type /help for commands.');
+    });
+
+    document.getElementById('clearServerLogBtn').addEventListener('click', () => {
+      const box = document.getElementById('serverLogOutput');
+      if (box) box.innerHTML = '';
+      appendServerLog(`[${nowStamp()}] I log cleared`, 'dim');
+    });
+
+    document.querySelectorAll('#sensorWindowGroup [data-window-sec]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextSec = parseInt(btn.getAttribute('data-window-sec'), 10);
+        if (!nextSec || nextSec === sensorWindowSec) return;
+        sensorWindowSec = nextSec;
+        document.querySelectorAll('#sensorWindowGroup [data-window-sec]').forEach(b => {
+          const active = parseInt(b.getAttribute('data-window-sec'), 10) === sensorWindowSec;
+          b.className = active
+            ? 'rounded-none bg-[#0e3418] border border-[#00ff41]/50 px-2 py-0.5 font-medium text-[#00ff41] transition'
+            : 'rounded-none border border-transparent px-2 py-0.5 font-medium text-[#2ea043] hover:text-[#4ade80] transition';
+        });
+        updateLiveHardwareGauges();
+      });
+    });
+
+    window.addEventListener('resize', drawAllSensorGraphs);
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      connectSSE();
+      appendPiMsg('pi', 'RX 6700 XT live bridge connected. Type /help for slash commands, or ask Pi Agent 1.5.2 anything about your live telemetry and benchmark runs.');
+    });
+  </script>
+</body>
+</html>
