@@ -46,6 +46,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start_dashboard.ps1
 | `/api/bench/run`, `/api/bench/abort` | `POST` | Start or abort a benchmark run |
 | `/api/runs`, `/api/runs/:id` | `GET`, `PATCH`, `DELETE` | Read, rate/annotate, or delete runs |
 | `/api/runs/import`, `/api/runs/clear` | `POST` | Import JSON array or clear runs |
+| `/api/log` | `POST` | Append external engine log line to SSE stream |
 | `/api/pi/ask`, `/api/pi/session`, `/api/pi/reset` | `POST`, `GET`, `POST` | Query Pi Agent 1.5.2, inspect context usage, or reset session |
 
 ---

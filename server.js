@@ -1172,6 +1172,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, runs);
     }
 
+    if (pathname === "/api/log" && method === "POST") {
+      const body = await readJsonBody(req);
+      if (body.line) appendLog(String(body.line), String(body.tone || "main"));
+      return sendJson(res, { ok: true });
+    }
+
     if (pathname === "/api/runs/import" && method === "POST") {
       const body = await readJsonBody(req);
       const arr = Array.isArray(body) ? body : body.runs;
