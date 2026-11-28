@@ -17,6 +17,12 @@ const PI_PS1 =
   process.env.PI_PS1 ||
   path.join(os.homedir(), ".pi", "agent", "bin", "pi.ps1");
 
+// Optional engine target: 6700XT.cpp OpenAI-compatible server (n22_serve.exe).
+// Disabled implicitly when nothing answers on the URL; llama.cpp stays the default.
+const CPP_ENGINE = "6700XT.cpp";
+const CPP_URL = (process.env.CPP6700XT_URL || "http://127.0.0.1:8199").replace(/\/+$/, "");
+const CPP_PROBE_MS = Number(process.env.CPP6700XT_PROBE_MS) || 5000;
+
 const DATA_DIR = path.join(__dirname, "data");
 const PUBLIC_DIR = path.join(__dirname, "public");
 const RUNS_FILE = path.join(DATA_DIR, "rx6700xt_llm_bench.json");
@@ -326,6 +332,159 @@ setInterval(() => {
 }, 5000);
 probeRouter().catch(() => {});
 
+// 6700XT.cpp (n22_serve.exe) probing: /health first, then /v1/models for the served model id.
+let cppState = {
+  engine: CPP_ENGINE,
+  url: CPP_URL,
+  online: false,
+  ready: false,
+  busy: false,
+  health: null,
+  healthStatus: "unknown",
+  healthModel: null,
+  healthEngine: null,
+  models: [],
+  loadedModelIds: [],
+  lastChecked: 0,
+  lastError: null
+};
+let cppLastOnlineAt = 0;
+
+function cppHealthyFromBody(data) {
+  if (!data || typeof data !== "object") {
+    return { ready: true, status: "ok", busy: false, model: null, engine: null };
+  }
+  const raw = data.status ?? data.state ?? data.result ?? data.message;
+  const status = typeof raw === "string" ? raw.toLowerCase() : "";
+  // n22_serve reports live generation state directly: {"status":"ok","busy":true|false,...}
+  const busy = data.busy === true || data.is_busy === true || data.generating === true;
+  const baseReady = !status || /^(ok|okay|healthy|ready|up|running|idle|loaded)$/i.test(status);
+  return {
+    ready: baseReady && !busy,
+    status: busy ? "busy" : (status || "ok"),
+    busy,
+    model: typeof data.model === "string" && data.model ? data.model : null,
+    engine: typeof data.engine === "string" && data.engine ? data.engine : null
+  };
+}
+
+async function probeCppEngine() {
+  const prevOnline = cppState.online;
+  const prevKey = `${cppState.online}|${cppState.ready}|${cppState.busy}|${cppState.healthStatus}|${cppState.models.map((m) => m.id).join(",")}`;
+
+  let online = false;
+  let ready = false;
+  let busy = false;
+  let health = null;
+  let healthStatus = "offline";
+  let healthModel = null;
+  let healthEngine = null;
+  let models = [];
+  let lastError = null;
+  let timedOut = false;
+
+  try {
+    const h = await fetchJsonWithTimeout(`${CPP_URL}/health`, {}, 1200);
+    if (h.ok) {
+      const parsed = cppHealthyFromBody(h.data);
+      online = true;
+      ready = parsed.ready;
+      busy = parsed.busy;
+      health = h.data ?? (h.text || null);
+      healthStatus = parsed.status;
+      healthModel = parsed.model;
+      healthEngine = parsed.engine;
+    } else {
+      lastError = `GET /health -> HTTP ${h.status}`;
+    }
+  } catch (err) {
+    timedOut = err.name === "AbortError";
+    lastError = `GET /health -> ${timedOut ? "timeout" : err.message}`;
+  }
+
+  try {
+    const m = await fetchJsonWithTimeout(`${CPP_URL}/v1/models`, {}, 1500);
+    if (m.ok) {
+      const list = Array.isArray(m.data?.data) ? m.data.data : (Array.isArray(m.data?.models) ? m.data.models : []);
+      models = list.map((item) => ({ id: String(item.id || item.name || "model") }));
+      if (!online) {
+        // /health may be absent on older builds; a live /v1/models still means the server is up.
+        online = true;
+        ready = true;
+        healthStatus = "models-only";
+        lastError = null;
+      }
+    } else if (online) {
+      lastError = `GET /v1/models -> HTTP ${m.status}`;
+    }
+  } catch (err) {
+    const to = err.name === "AbortError";
+    timedOut = timedOut || to;
+    if (online) lastError = `GET /v1/models -> ${to ? "timeout" : err.message}`;
+  }
+
+  // Fall back to the model name /health advertises when /v1/models is missing or empty.
+  if (models.length === 0 && healthModel) {
+    models = [{ id: healthModel }];
+  }
+
+  // A busy single-slot server can still stall probes on older builds (no concurrent /health).
+  // Report that as busy (reachable, not ready) instead of falsely claiming it went offline.
+  if (!online && timedOut && cppLastOnlineAt && Date.now() - cppLastOnlineAt < 15000) {
+    online = true;
+    ready = false;
+    busy = true;
+    healthStatus = "busy";
+    models = cppState.models;
+  }
+  if (online && ready) cppLastOnlineAt = Date.now();
+
+  cppState = {
+    engine: CPP_ENGINE,
+    url: CPP_URL,
+    online,
+    ready: online && ready,
+    busy,
+    health,
+    healthStatus,
+    healthModel,
+    healthEngine,
+    models,
+    loadedModelIds: models.map((m) => m.id),
+    lastChecked: Date.now(),
+    lastError
+  };
+
+  const key = `${cppState.online}|${cppState.ready}|${cppState.busy}|${cppState.healthStatus}|${cppState.models.map((m) => m.id).join(",")}`;
+  if (prevOnline !== cppState.online) {
+    if (cppState.online) {
+      appendLog(`[${nowStamp()}] I n22_serve: online at ${CPP_URL} (${models.length} models, ${healthStatus})`, "bright");
+    } else {
+      appendLog(`[${nowStamp()}] I n22_serve: offline at ${CPP_URL}${lastError ? ` (${lastError})` : ""}`, "dim");
+    }
+  }
+  if (prevKey !== key) broadcastSSE("cpp_status", cppState);
+  return cppState;
+}
+
+setInterval(() => {
+  probeCppEngine().catch(() => {});
+}, CPP_PROBE_MS);
+probeCppEngine().catch(() => {});
+
+function mapCppModelsToScan(state) {
+  return (state.models || []).map((m) => ({
+    id: m.id,
+    filename: m.id,
+    name: formatModelDisplayName(m.id),
+    quant: parseQuantTag(m.id),
+    sizeGb: 0,
+    fullPath: null,
+    loaded: true,
+    statusValue: "loaded"
+  }));
+}
+
 function hasLocalIp(targetIp) {
   const ifaces = os.networkInterfaces();
   for (const entries of Object.values(ifaces)) {
@@ -559,6 +718,45 @@ async function runBenchmark(opts = {}) {
       err.statusCode = 404;
       throw err;
     }
+  } else if (engine === CPP_ENGINE) {
+    const st = await probeCppEngine();
+    if (!st.online) {
+      const err = new Error(
+        `6700XT.cpp (n22_serve.exe) is not reachable on ${CPP_URL}${st.lastError ? ` [${st.lastError}]` : ""}. Start n22_serve.exe first or switch Engine to llama.cpp Vulkan.`
+      );
+      err.statusCode = 503;
+      throw err;
+    }
+    if (!st.ready) {
+      const why = st.busy
+        ? "reports busy=true in /health (a generation is in flight)"
+        : `reports state "${st.healthStatus}"`;
+      const err = new Error(
+        `6700XT.cpp server on ${CPP_URL} ${why}; refusing to benchmark mid-generation. Retry once /health returns busy:false, or switch Engine to llama.cpp Vulkan.`
+      );
+      err.statusCode = 503;
+      throw err;
+    }
+    targetBaseUrl = st.url;
+    models = mapCppModelsToScan(st);
+    selectedModel =
+      models.find((m) => m.id === opts.modelId) ||
+      models.find((m) => m.id === lastLoadedModelId) ||
+      models[0] ||
+      null;
+    if (!selectedModel) {
+      const fallbackId = String(opts.modelId || "6700XT.cpp-server-default");
+      selectedModel = {
+        id: fallbackId,
+        filename: fallbackId,
+        name: formatModelDisplayName(fallbackId) || fallbackId,
+        quant: parseQuantTag(fallbackId),
+        sizeGb: 0,
+        fullPath: null,
+        loaded: true,
+        statusValue: "loaded"
+      };
+    }
   } else if (engine === "PROMETHEVS") {
     const promUrl = process.env.PROMETHEVS_URL || "http://127.0.0.1:8100";
     try {
@@ -654,7 +852,12 @@ async function runBenchmark(opts = {}) {
         appendLog(`[${nowStamp()}] I llama-server: ${modelId} already warm in VRAM`, "dim");
       }
     } else {
-      appendLog(`[${nowStamp()}] I ${engine}: benchmarking ${modelId} on ${targetBaseUrl}`, "bright");
+      if (engine === CPP_ENGINE) {
+        loadState = "warm";
+        appendLog(`[${nowStamp()}] I n22_serve: benchmarking ${modelId} on ${targetBaseUrl} (ctx=${ctx}, seed=6700)`, "bright");
+      } else {
+        appendLog(`[${nowStamp()}] I ${engine}: benchmarking ${modelId} on ${targetBaseUrl}`, "bright");
+      }
     }
 
     let peakVramGb = cachedHardware.vramUsedGb || 0.6;
@@ -673,7 +876,7 @@ async function runBenchmark(opts = {}) {
       peakPowerW = Math.max(peakPowerW, cachedHardware.boardPower || 0);
       peakClkMHz = Math.max(peakClkMHz, cachedHardware.gfxClk || 0);
       const llamaProc = (cachedHardware.processes || []).find((p) =>
-        /llama|v41|strata/i.test(String(p.name || ""))
+        /llama|v41|strata|n22/i.test(String(p.name || ""))
       );
       if (llamaProc) {
         peakHostMb = Math.max(peakHostMb, llamaProc.hostMB || 0);
@@ -697,10 +900,14 @@ async function runBenchmark(opts = {}) {
       max_tokens: maxTokens,
       temperature: 0.2,
       seed: 6700,
-      stream: true,
-      stream_options: { include_usage: true },
-      timings_per_token: true
+      stream: true
     };
+
+    // llama.cpp extensions stay on for the existing engines; the 6700XT.cpp server gets plain OpenAI SSE.
+    if (engine !== CPP_ENGINE) {
+      reqBody.stream_options = { include_usage: true };
+      reqBody.timings_per_token = true;
+    }
 
     const res = await fetch(`${targetBaseUrl}/v1/chat/completions`, {
       method: "POST",
@@ -819,6 +1026,10 @@ async function runBenchmark(opts = {}) {
     }
 
     const ramSpill = Number(Math.max(0, peakSpillGb).toFixed(1));
+    const runNote = (ramSpill > 0
+      ? `Live run (${nGen} tok) with +${ramSpill.toFixed(1)} GiB shared RAM spillover`
+      : `Live run (${nGen} tok) inside 12.0 GiB GDDR6`) +
+      (engine === CPP_ENGINE ? " · n22_serve external server; VRAM split estimated from live telemetry" : "");
     const newRun = normalizeRun({
       id: `run-${Date.now()}`,
       model: modelName,
@@ -840,9 +1051,7 @@ async function runBenchmark(opts = {}) {
       clkMHz: Math.round(peakClkMHz),
       hostMb: Math.round(peakHostMb),
       quality: "----",
-      note: ramSpill > 0
-        ? `Live run (${nGen} tok) with +${ramSpill.toFixed(1)} GiB shared RAM spillover`
-        : `Live run (${nGen} tok) inside 12.0 GiB GDDR6`,
+      note: runNote,
       timestamp: new Date().toISOString()
     });
 
@@ -1089,6 +1298,7 @@ const server = http.createServer(async (req, res) => {
         logs: logBuffer.slice(-60),
         runs,
         piSession: readPiSessionUsage(),
+        cpp: cppState,
         activeBench: activeBench ? { modelId: activeBench.modelId, engine: activeBench.engine } : null
       };
       res.write(`event: init\ndata: ${JSON.stringify(initPayload)}\n\n`);
@@ -1101,10 +1311,16 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, {
         hardware: cachedHardware,
         router: routerState,
+        cpp: cppState,
         piSession: readPiSessionUsage(),
         activeBench: activeBench ? { modelId: activeBench.modelId, modelName: activeBench.modelName, engine: activeBench.engine } : null,
         runCount: runs.length
       });
+    }
+
+    if (pathname === "/api/cpp/status" && method === "GET") {
+      const cpp = await probeCppEngine();
+      return sendJson(res, cpp);
     }
 
     if (pathname === "/api/models" && method === "GET") {

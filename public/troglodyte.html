@@ -98,6 +98,9 @@
           <span id="routerStatusPill" class="inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000]">
             Router: Checking
           </span>
+          <span id="cppStatusPill" class="inline-flex items-center gap-1 rounded-none border border-[#134220] bg-[#020603] px-2.5 py-0.5 text-[11px] font-medium text-[#2ea043]" title="6700XT.cpp OpenAI-compatible server (n22_serve.exe) on http://127.0.0.1:8199">
+            6700XT.cpp: Checking
+          </span>
           <button id="startRouterBtn" type="button" class="hidden inline-flex items-center gap-1 rounded-none border border-[#00ff41]/60 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41] hover:bg-[#144d23] transition">
             Start Router
           </button>
@@ -180,6 +183,7 @@
             <option value="Strata">Strata</option>
             <option value="Strata-HotRod">Strata-HotRod</option>
             <option value="PROMETHEVS">PROMETHEVS</option>
+            <option value="6700XT.cpp">6700XT.cpp · n22_serve</option>
           </select>
         </div>
 
@@ -516,6 +520,7 @@
             <option value="Strata">Strata</option>
             <option value="Strata-HotRod">Strata-HotRod</option>
             <option value="PROMETHEVS">PROMETHEVS</option>
+            <option value="6700XT.cpp">6700XT.cpp</option>
           </select>
           <select id="filterQuality" class="rounded-none border border-[#134220] bg-[#020603] px-2.5 py-1.5 text-xs text-[#4ade80] focus:border-[#00ff41] focus:text-[#00ff41] focus:outline-none">
             <option value="all">All Quality</option>
@@ -588,6 +593,7 @@
     };
 
     let routerStatus = { online: false, url: null, loadedModelIds: [] };
+    let cppState = { online: false, url: 'http://127.0.0.1:8199', healthStatus: 'unknown', models: [], loadedModelIds: [] };
 
     function qualityLabel(q) {
       const up = String(q || '').toUpperCase();
@@ -657,6 +663,26 @@
         rp.className = 'inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000]';
         rp.textContent = 'Router Offline (:9931)';
         startBtn.classList.remove('hidden');
+      }
+
+      const cp = document.getElementById('cppStatusPill');
+      if (cp) {
+        if (cppState.online && cppState.ready !== false) {
+          cp.className = 'inline-flex items-center gap-1 rounded-none border border-[#00ff41]/50 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41]';
+          cp.textContent = `6700XT.cpp Online${cppState.loadedModelIds?.length ? ' · ' + cppState.loadedModelIds[0] : ''}`;
+          cp.title = `6700XT.cpp (n22_serve.exe) at ${cppState.url || 'http://127.0.0.1:8199'} · health: ${cppState.healthStatus || 'ok'}`;
+        } else if (cppState.online) {
+          const st = cppState.busy ? 'Busy' : (cppState.healthStatus || 'not ready');
+          cp.className = 'inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000]';
+          cp.textContent = `6700XT.cpp: ${st}`;
+          cp.title = cppState.busy
+            ? `6700XT.cpp (n22_serve.exe) is up but reports busy=true (generation in flight)`
+            : `6700XT.cpp (n22_serve.exe) responded but reports "${cppState.healthStatus || 'not ready'}"`;
+        } else {
+          cp.className = 'inline-flex items-center gap-1 rounded-none border border-[#134220] bg-[#020603] px-2.5 py-0.5 text-[11px] font-medium text-[#2ea043]';
+          cp.textContent = '6700XT.cpp: Offline (:8199)';
+          cp.title = 'No 6700XT.cpp server answering on http://127.0.0.1:8199 (optional engine)';
+        }
       }
     }
 
@@ -1065,7 +1091,9 @@
         document.getElementById('activeInspectLabel').textContent = isRunning ? 'Benchmark in progress...' : 'Live VRAM Baseline';
         document.getElementById('activeEngineLabel').textContent = routerStatus.loadedModelIds?.length
           ? `Loaded in router: ${routerStatus.loadedModelIds[0]}`
-          : 'No active benchmark selected';
+          : (cppState.online && cppState.loadedModelIds?.length
+            ? `6700XT.cpp online: ${cppState.loadedModelIds[0]}`
+            : 'No active benchmark selected');
         document.getElementById('vramUsedValue').textContent = vramUsed.toFixed(1);
         document.getElementById('vramPctValue').textContent = pct + '%';
         document.getElementById('barOs').style.width = pct + '%';
@@ -1462,6 +1490,7 @@
         }
         if (d.hardware) liveHw = d.hardware;
         if (d.router) routerStatus = d.router;
+        if (d.cpp) cppState = d.cpp;
         if (Array.isArray(d.gpuHistory) && sensorHistory.util.length === 0) {
           const n = d.gpuHistory.length;
           const vHist = Array.isArray(d.vramHistory) ? d.vramHistory : [];
@@ -1548,12 +1577,19 @@
           }).catch(() => {});
         } catch {}
       });
+
+      es.addEventListener('cpp_status', (ev) => {
+        cppState = JSON.parse(ev.data);
+        renderHeaderBadges();
+        if (!selectedRunId && !isRunning) renderTelemetry(null);
+      });
     }
 
     function engineProcName(engine) {
       if (engine === 'Strata') return 'strata-runner';
       if (engine === 'Strata-HotRod') return 'strata-hotrod';
       if (engine === 'PROMETHEVS') return 'v41_serve2_BF';
+      if (engine === '6700XT.cpp') return 'n22_serve.exe';
       return 'llama-server';
     }
 

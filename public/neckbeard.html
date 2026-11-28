@@ -98,6 +98,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-3 text-[11px]">
           <button id="routerBadge" type="button" class="text-amber hover:underline cursor-pointer" title="Click to start llama.cpp router">ROUTER:CHECKING</button>
+          <span id="cppBadge" class="text-dim" title="6700XT.cpp OpenAI-compatible server (n22_serve.exe) on http://127.0.0.1:8199">N22:CHECKING</span>
           <span id="runStateBadge" class="text-matrix">● CONNECTING</span>
           <a href="/troglodyte" class="text-dim hover:text-[#00ff41] hover:underline">[TROGLODYTE]</a>
           <span id="topClock" class="text-dim">00:00:00</span>
@@ -302,7 +303,8 @@
       { name: 'llama.cpp ROCm', short: 'ROCm', proc: 'llama-server' },
       { name: 'Strata', short: 'Strata', proc: 'strata-runner' },
       { name: 'Strata-HotRod', short: 'HotRod', proc: 'strata-hotrod' },
-      { name: 'PROMETHEVS', short: 'PROMETHEVS', proc: 'v41_serve2_BF' }
+      { name: 'PROMETHEVS', short: 'PROMETHEVS', proc: 'v41_serve2_BF' },
+      { name: '6700XT.cpp', short: '6700XT', proc: 'n22_serve.exe' }
     ];
 
     let models = [];
@@ -325,6 +327,7 @@
       gpuTemp: 0, hotspotTemp: 0, boardPower: 0, processes: [], telemetryLive: false
     };
     let routerStatus = { online: false, url: null, loadedModelIds: [] };
+    let cppState = { online: false, url: 'http://127.0.0.1:8199', healthStatus: 'unknown', models: [], loadedModelIds: [] };
 
     function nowStamp() {
       return new Date().toTimeString().slice(0, 8);
@@ -409,6 +412,26 @@
         badge.textContent = liveHw.telemetryLive ? '● LIVE · RX 6700 XT' : '● WAITING TELEMETRY';
         badge.className = liveHw.telemetryLive ? 'text-matrix' : 'text-amber';
       }
+
+      const cb = document.getElementById('cppBadge');
+      if (cb) {
+        if (cppState.online && cppState.ready !== false) {
+          const model = cppState.loadedModelIds?.[0] ? `:${cppState.loadedModelIds[0]}` : '';
+          cb.textContent = `N22:ON${model}`;
+          cb.className = 'text-matrix cursor-default';
+          cb.title = `6700XT.cpp (n22_serve.exe) at ${cppState.url || 'http://127.0.0.1:8199'} · health: ${cppState.healthStatus || 'ok'}`;
+        } else if (cppState.online) {
+          cb.textContent = `N22:${cppState.busy ? 'BUSY' : String(cppState.healthStatus || 'not ready').toUpperCase()}`;
+          cb.className = 'text-amber cursor-default';
+          cb.title = cppState.busy
+            ? '6700XT.cpp (n22_serve.exe) is up but reports busy=true (generation in flight)'
+            : `6700XT.cpp responded but reports "${cppState.healthStatus || 'not ready'}"`;
+        } else {
+          cb.textContent = 'N22:OFF';
+          cb.className = 'text-dim cursor-default';
+          cb.title = 'No 6700XT.cpp server answering on http://127.0.0.1:8199 (optional engine)';
+        }
+      }
     }
 
     function renderLiveHardwarePane() {
@@ -431,7 +454,7 @@
         tbody.innerHTML = '<tr><td colspan="5" class="px-1.5 py-1 text-dim">sampling GPU processes...</td></tr>';
       } else {
         tbody.innerHTML = procs.slice(0, 4).map(p => {
-          const isEngine = /llama|v41|strata/i.test(String(p.name || ''));
+          const isEngine = /llama|v41|strata|n22/i.test(String(p.name || ''));
           return `
             <tr class="${isEngine ? 'text-matrix font-semibold' : 'text-dim'}">
               <td class="px-1.5 py-0.5">${p.pid}</td>
@@ -836,10 +859,12 @@
         if (Array.isArray(d.gpuHistory)) gpuHistory = d.gpuHistory;
         if (Array.isArray(d.vramHistory)) vramHistory = d.vramHistory;
         if (d.router) routerStatus = d.router;
+        if (d.cpp) cppState = d.cpp;
         if (Array.isArray(d.logs)) {
           document.getElementById('serverLogOutput').innerHTML = '';
           d.logs.forEach(entry => appendServerLog(entry.line, entry.tone));
         }
+        renderRouterAndState();
         renderAll();
       });
 
@@ -884,6 +909,11 @@
         routerStatus = JSON.parse(ev.data);
         renderRouterAndState();
         refreshModels();
+      });
+
+      es.addEventListener('cpp_status', (ev) => {
+        cppState = JSON.parse(ev.data);
+        renderRouterAndState();
       });
     }
 
