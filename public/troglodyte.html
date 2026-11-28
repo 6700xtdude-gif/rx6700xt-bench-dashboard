@@ -101,6 +101,13 @@
           <span id="cppStatusPill" class="inline-flex items-center gap-1 rounded-none border border-[#134220] bg-[#020603] px-2.5 py-0.5 text-[11px] font-medium text-[#2ea043]" title="6700XT.cpp OpenAI-compatible server (n22_serve.exe) on http://127.0.0.1:8199">
             6700XT.cpp: Checking
           </span>
+          <input id="cppMaxLayers" type="number" min="1" max="200" step="1" placeholder="layers" title="Optional --max-layers for n22_serve (blank = omit flag)" class="hidden w-16 rounded-none border border-[#134220] bg-[#020603] px-2 py-0.5 text-[11px] text-[#4ade80] placeholder-[#1f6b32] focus:border-[#00ff41] focus:outline-none" />
+          <button id="startCppBtn" type="button" class="hidden inline-flex items-center gap-1 rounded-none border border-[#00ff41]/60 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41] hover:bg-[#144d23] transition" title="Start managed n22_serve.exe">
+            Start n22
+          </button>
+          <button id="stopCppBtn" type="button" class="hidden inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000] hover:bg-[#2a1d00] transition" title="Stop the dashboard-managed n22_serve.exe">
+            Stop n22
+          </button>
           <button id="startRouterBtn" type="button" class="hidden inline-flex items-center gap-1 rounded-none border border-[#00ff41]/60 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41] hover:bg-[#144d23] transition">
             Start Router
           </button>
@@ -666,11 +673,20 @@
       }
 
       const cp = document.getElementById('cppStatusPill');
+      const cppStart = document.getElementById('startCppBtn');
+      const cppStop = document.getElementById('stopCppBtn');
+      const cppLayers = document.getElementById('cppMaxLayers');
+      if (cppStart && cppStop && cppLayers) {
+        const showStart = !cppState.online;
+        cppStart.classList.toggle('hidden', !showStart);
+        cppLayers.classList.toggle('hidden', !showStart);
+        cppStop.classList.toggle('hidden', !(cppState.online && cppState.managed));
+      }
       if (cp) {
         if (cppState.online && cppState.ready !== false) {
           cp.className = 'inline-flex items-center gap-1 rounded-none border border-[#00ff41]/50 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41]';
           cp.textContent = `6700XT.cpp Online${cppState.loadedModelIds?.length ? ' · ' + cppState.loadedModelIds[0] : ''}`;
-          cp.title = `6700XT.cpp (n22_serve.exe) at ${cppState.url || 'http://127.0.0.1:8199'} · health: ${cppState.healthStatus || 'ok'}`;
+          cp.title = `6700XT.cpp (n22_serve.exe) at ${cppState.url || 'http://127.0.0.1:8199'} · health: ${cppState.healthStatus || 'ok'}${cppState.managed ? ` · managed pid ${cppState.pid}` : ' · external process'}`;
         } else if (cppState.online) {
           const st = cppState.busy ? 'Busy' : (cppState.healthStatus || 'not ready');
           cp.className = 'inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000]';
@@ -1303,6 +1319,48 @@
       } finally {
         btn.disabled = false;
         btn.textContent = 'Start Router';
+      }
+    });
+
+    document.getElementById('startCppBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('startCppBtn');
+      const layersEl = document.getElementById('cppMaxLayers');
+      const raw = layersEl.value.trim();
+      const payload = raw ? { maxLayers: Number(raw) } : {};
+      if (raw && (!Number.isInteger(payload.maxLayers) || payload.maxLayers < 1 || payload.maxLayers > 200)) {
+        showToast('max-layers must be a whole number from 1 to 200', 'warn');
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Starting...';
+      try {
+        const res = await apiJson('/api/cpp/start', { method: 'POST', body: JSON.stringify(payload) });
+        cppState = res;
+        showToast(res.alreadyRunning ? 'n22_serve is already answering on :8199' : `n22_serve online (pid ${res.pid})`, 'success');
+        renderHeaderBadges();
+      } catch (err) {
+        showToast(`n22 start failed: ${err.message}`, 'warn');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Start n22';
+      }
+    });
+
+    document.getElementById('stopCppBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('stopCppBtn');
+      btn.disabled = true;
+      btn.textContent = 'Stopping...';
+      try {
+        const res = await apiJson('/api/cpp/stop', { method: 'POST', body: '{}' });
+        if (res.ok) showToast(`n22_serve stopped (pid ${res.pid})`, 'info');
+        else showToast(res.message || 'No managed n22_serve to stop', 'info');
+        cppState = { ...cppState, online: false, ready: false, busy: false, managed: false, pid: null };
+        renderHeaderBadges();
+      } catch (err) {
+        showToast(`n22 stop failed: ${err.message}`, 'warn');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Stop n22';
       }
     });
 

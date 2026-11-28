@@ -417,19 +417,19 @@
       if (cb) {
         if (cppState.online && cppState.ready !== false) {
           const model = cppState.loadedModelIds?.[0] ? `:${cppState.loadedModelIds[0]}` : '';
-          cb.textContent = `N22:ON${model}`;
-          cb.className = 'text-matrix cursor-default';
-          cb.title = `6700XT.cpp (n22_serve.exe) at ${cppState.url || 'http://127.0.0.1:8199'} · health: ${cppState.healthStatus || 'ok'}`;
+          cb.textContent = `N22:ON${model}${cppState.managed ? ' [stop]' : ''}`;
+          cb.className = cppState.managed ? 'text-matrix cursor-pointer hover:underline' : 'text-matrix cursor-default';
+          cb.title = `6700XT.cpp (n22_serve.exe) at ${cppState.url || 'http://127.0.0.1:8199'} · health: ${cppState.healthStatus || 'ok'}${cppState.managed ? ` · managed pid ${cppState.pid} (click to stop)` : ' · external process'}`;
         } else if (cppState.online) {
-          cb.textContent = `N22:${cppState.busy ? 'BUSY' : String(cppState.healthStatus || 'not ready').toUpperCase()}`;
-          cb.className = 'text-amber cursor-default';
+          cb.textContent = `N22:${cppState.busy ? 'BUSY' : String(cppState.healthStatus || 'not ready').toUpperCase()}${cppState.managed ? ' [stop]' : ''}`;
+          cb.className = cppState.managed ? 'text-amber cursor-pointer hover:underline' : 'text-amber cursor-default';
           cb.title = cppState.busy
             ? '6700XT.cpp (n22_serve.exe) is up but reports busy=true (generation in flight)'
             : `6700XT.cpp responded but reports "${cppState.healthStatus || 'not ready'}"`;
         } else {
-          cb.textContent = 'N22:OFF';
-          cb.className = 'text-dim cursor-default';
-          cb.title = 'No 6700XT.cpp server answering on http://127.0.0.1:8199 (optional engine)';
+          cb.textContent = 'N22:OFF [click to start]';
+          cb.className = 'text-amber hover:underline cursor-pointer';
+          cb.title = 'Click to start managed n22_serve.exe on http://127.0.0.1:8199';
         }
       }
     }
@@ -651,6 +651,40 @@
       } catch {}
     }
 
+    async function startCppCmd() {
+      const cb = document.getElementById('cppBadge');
+      cb.textContent = 'N22:STARTING...';
+      cb.className = 'text-amber';
+      try {
+        const res = await apiJson('/api/cpp/start', { method: 'POST', body: '{}' });
+        cppState = res;
+        appendPiMsg('pi', res.alreadyRunning
+          ? `n22_serve already answering on ${res.url || 'http://127.0.0.1:8199'}${res.managed ? '' : ' (external process)'}.`
+          : `n22_serve online at ${res.url} (pid ${res.pid}).`);
+      } catch (err) {
+        appendPiMsg('pi', `n22 start failed: ${err.message}`, 'amber');
+      }
+      renderRouterAndState();
+    }
+
+    async function stopCppCmd() {
+      const cb = document.getElementById('cppBadge');
+      cb.textContent = 'N22:STOPPING...';
+      cb.className = 'text-amber';
+      try {
+        const res = await apiJson('/api/cpp/stop', { method: 'POST', body: '{}' });
+        if (res.ok) {
+          cppState = { ...cppState, online: false, ready: false, busy: false, managed: false, pid: null };
+          appendPiMsg('pi', `n22_serve stopped (pid ${res.pid}).${res.online ? ' Port still answering; check for an external copy.' : ''}`);
+        } else {
+          appendPiMsg('pi', res.message || 'No managed n22_serve to stop.', 'amber');
+        }
+      } catch (err) {
+        appendPiMsg('pi', `n22 stop failed: ${err.message}`, 'amber');
+      }
+      renderRouterAndState();
+    }
+
     async function runBenchmark() {
       if (isRunning) return;
       const m = getSelectedModel();
@@ -763,7 +797,7 @@
       const low = txt.toLowerCase();
 
       if (low === '/help' || low === 'help') {
-        appendPiMsg('pi', 'Slash commands: /run · /abort · /unload · /router · /slots · /model · /quant · /engine · /ctx · /note <text> · /export · /clear\nFreeform text goes straight to Pi Agent 1.5.2 with live RX 6700 XT telemetry & selected run JSON.');
+        appendPiMsg('pi', 'Slash commands: /run · /abort · /unload · /router · /n22 · /slots · /model · /quant · /engine · /ctx · /note <text> · /export · /clear\nFreeform text goes straight to Pi Agent 1.5.2 with live RX 6700 XT telemetry & selected run JSON.');
         return;
       }
       if (low === '/run' || low === 'run') { runBenchmark(); return; }
@@ -773,6 +807,12 @@
       }
       if (low === '/unload' || low === 'unload') { unloadVram(); return; }
       if (low === '/router') { startRouterCmd(); return; }
+      if (low === '/n22') {
+        if (cppState.managed) stopCppCmd();
+        else if (!cppState.online) startCppCmd();
+        else appendPiMsg('pi', 'n22_serve is running but was not started by the dashboard; stop it manually if needed.', 'amber');
+        return;
+      }
       if (low === '/slots') {
         try {
           const s = await apiJson('/api/slots');
@@ -920,6 +960,12 @@
     // Event wiring
     document.getElementById('routerBadge').addEventListener('click', () => {
       if (!routerStatus.online) startRouterCmd();
+    });
+
+    document.getElementById('cppBadge').addEventListener('click', () => {
+      if (cppState.managed) stopCppCmd();
+      else if (!cppState.online) startCppCmd();
+      else appendPiMsg('pi', 'n22_serve is running but was not started by the dashboard; stop it manually if needed.', 'amber');
     });
 
     document.querySelectorAll('.fkey-item').forEach(el => {

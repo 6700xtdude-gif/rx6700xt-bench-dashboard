@@ -12,7 +12,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start_dashboard.ps1
 - **NeckBeard Terminal:** `http://127.0.0.1:6700/neckbeard`
 - **Shared JSON Feed:** `http://127.0.0.1:6700/rx6700xt_llm_bench.json`
 
-Optional second engine target: when `6700XT.cpp`'s OpenAI-compatible server (`n22_serve.exe`, `http://127.0.0.1:8199`) is running, it shows up as an engine option and a live `N22:` / `6700XT.cpp:` badge. Nothing changes when it is off.
+Optional second engine target: when `6700XT.cpp`'s OpenAI-compatible server (`n22_serve.exe`, `http://127.0.0.1:8199`) is running, it shows up as an engine option and a live `N22:` / `6700XT.cpp:` badge. The dashboard can also start and stop it itself (`Start n22` / `Stop n22`, or the `N22:OFF` badge in NeckBeard). Nothing changes when it is off.
 
 ## UI Styles
 
@@ -30,6 +30,7 @@ Optional second engine target: when `6700XT.cpp`'s OpenAI-compatible server (`n2
   - Auto-detects `llama.cpp` router on `http://10.10.10.1:9931` or `http://127.0.0.1:9931`, and can launch/stop `C:\llama.cpp\llama.exe serve` (`--models-dir C:\models --models-max 1 --metrics --slots --seed 6700`).
   - Enforces sequential **VRAM Guard** (`/models/unload` before cold runs), streams live `slot print_timing` (`tg` and `tg_3s`) over SSE `/api/stream`, and persists runs to `data/rx6700xt_llm_bench.json`.
   - Runs Pi Agent 1.5.2 in a persistent multi-turn session (`--session data/pi_dashboard_session.jsonl`) with tools enabled and live `SESSION CTX` token tracking.
+  - **Managed `n22_serve`:** `POST /api/cpp/start` launches `...\Taylormade\build\n22_serve.exe 8199 --graph --store-dir D:\taylormade_m4\store_d1 --spec specs\qwen38_flash_next.model_spec.json --ple D:\taylormade_m4\store\ple.pler --max-tokens 128 --max-seq 512`, with cwd `...\Taylormade` so `tokenizer/` resolves. Send `{"maxLayers": N}` to add `--max-layers N`. stdout/stderr stream into the same SSE log pane; Stop only terminates a process the dashboard started, never an externally launched one. Paths and defaults are env-overridable (`CPP6700XT_EXE`, `_CWD`, `_STORE_DIR`, `_SPEC`, `_PLE`, `_MAX_TOKENS`, `_MAX_SEQ`, `_START_TIMEOUT_MS`).
   - **Optional `6700XT.cpp` engine:** probes an OpenAI-compatible `n22_serve.exe` server on `http://127.0.0.1:8199` (`CPP6700XT_URL` to override, `CPP6700XT_PROBE_MS` for the 5 s poll). It reads `/health` — including the live `busy` flag and advertised `model` / `engine` — plus `/v1/models`, times `/v1/chat/completions` SSE streaming with the same wall-clock `tg` / `tg_3s` / TTFT math, and tags runs `engine: "6700XT.cpp"`. A `busy: true` server shows as busy (amber badge) and refuses a new benchmark instead of measuring alongside another generation; older builds without a concurrent `/health` are caught by the probe-timeout fallback. The llama.cpp router, VRAM Guard, and load logic are untouched; if nothing answers on 8199 the engine is simply reported offline and the dashboard behaves exactly as before.
 
 ## Endpoints
@@ -43,7 +44,8 @@ Optional second engine target: when `6700XT.cpp`'s OpenAI-compatible server (`n2
 | `/api/stream` | `GET` | SSE live telemetry, logs, progress, Pi session, and run sync |
 | `/api/status` | `GET` | Hardware telemetry, router status, Pi session usage, active run |
 | `/api/models` | `GET` | GGUF files in `C:\models` + router load status |
-| `/api/cpp/status` | `GET` | 6700XT.cpp (`n22_serve.exe`) health probe: online/ready, `/health` body, served model ids |
+| `/api/cpp/status` | `GET` | 6700XT.cpp (`n22_serve.exe`) health probe: online/ready/busy, `/health` body, served model ids, managed pid |
+| `/api/cpp/start`, `/api/cpp/stop` | `POST` | Start or stop a dashboard-managed `n22_serve.exe` (optional `{"maxLayers": N}` on start) |
 | `/api/slots`, `/api/metrics` | `GET` | Proxied router `/slots` and `/metrics` |
 | `/api/router/start`, `/api/router/stop` | `POST` | Start or stop managed `llama.exe serve` router |
 | `/api/vram/unload` | `POST` | Unload active router model(s) |

@@ -23,6 +23,22 @@ const CPP_ENGINE = "6700XT.cpp";
 const CPP_URL = (process.env.CPP6700XT_URL || "http://127.0.0.1:8199").replace(/\/+$/, "");
 const CPP_PROBE_MS = Number(process.env.CPP6700XT_PROBE_MS) || 5000;
 
+// Managed n22_serve launch settings. Paths are env-overridable so a stub can stand in for tests.
+const CPP_URL_OBJ = new URL(CPP_URL);
+const CPP_PORT = Number(process.env.CPP6700XT_PORT) || Number(CPP_URL_OBJ.port) || 8199;
+const CPP_EXE =
+  process.env.CPP6700XT_EXE ||
+  path.join(os.homedir(), ".gemini", "antigravity", "scratch", "Taylormade", "build", "n22_serve.exe");
+const CPP_CWD =
+  process.env.CPP6700XT_CWD ||
+  path.join(os.homedir(), ".gemini", "antigravity", "scratch", "Taylormade");
+const CPP_STORE_DIR = process.env.CPP6700XT_STORE_DIR || "D:\\taylormade_m4\\store_d1";
+const CPP_SPEC = process.env.CPP6700XT_SPEC || path.join("specs", "qwen38_flash_next.model_spec.json");
+const CPP_PLE = process.env.CPP6700XT_PLE || "D:\\taylormade_m4\\store\\ple.pler";
+const CPP_MAX_TOKENS = Number(process.env.CPP6700XT_MAX_TOKENS) || 128;
+const CPP_MAX_SEQ = Number(process.env.CPP6700XT_MAX_SEQ) || 512;
+const CPP_START_TIMEOUT_MS = Number(process.env.CPP6700XT_START_TIMEOUT_MS) || 30000;
+
 const DATA_DIR = path.join(__dirname, "data");
 const PUBLIC_DIR = path.join(__dirname, "public");
 const RUNS_FILE = path.join(DATA_DIR, "rx6700xt_llm_bench.json");
@@ -333,12 +349,16 @@ setInterval(() => {
 probeRouter().catch(() => {});
 
 // 6700XT.cpp (n22_serve.exe) probing: /health first, then /v1/models for the served model id.
+let managedCppProc = null;
+let cppLaunch = null;
 let cppState = {
   engine: CPP_ENGINE,
   url: CPP_URL,
   online: false,
   ready: false,
   busy: false,
+  managed: false,
+  pid: null,
   health: null,
   healthStatus: "unknown",
   healthModel: null,
@@ -445,6 +465,8 @@ async function probeCppEngine() {
     online,
     ready: online && ready,
     busy,
+    managed: !!managedCppProc,
+    pid: managedCppProc ? managedCppProc.pid : null,
     health,
     healthStatus,
     healthModel,
@@ -455,7 +477,7 @@ async function probeCppEngine() {
     lastError
   };
 
-  const key = `${cppState.online}|${cppState.ready}|${cppState.busy}|${cppState.healthStatus}|${cppState.models.map((m) => m.id).join(",")}`;
+  const key = `${cppState.online}|${cppState.ready}|${cppState.busy}|${cppState.managed}|${cppState.pid}|${cppState.healthStatus}|${cppState.models.map((m) => m.id).join(",")}`;
   if (prevOnline !== cppState.online) {
     if (cppState.online) {
       appendLog(`[${nowStamp()}] I n22_serve: online at ${CPP_URL} (${models.length} models, ${healthStatus})`, "bright");
@@ -483,6 +505,151 @@ function mapCppModelsToScan(state) {
     loaded: true,
     statusValue: "loaded"
   }));
+}
+
+// ---- Managed n22_serve lifecycle -------------------------------------------------
+function buildCppArgs(maxLayers) {
+  const args = [
+    String(CPP_PORT),
+    "--graph",
+    "--store-dir", CPP_STORE_DIR,
+    "--spec", CPP_SPEC,
+    "--ple", CPP_PLE
+  ];
+  if (maxLayers) args.push("--max-layers", String(maxLayers));
+  args.push("--max-tokens", String(CPP_MAX_TOKENS), "--max-seq", String(CPP_MAX_SEQ));
+  return args;
+}
+
+function httpError(message, statusCode) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+async function startCppEngine(opts = {}) {
+  let maxLayers = null;
+  if (opts.maxLayers !== undefined && opts.maxLayers !== null && String(opts.maxLayers).trim() !== "") {
+    maxLayers = Number(opts.maxLayers);
+    if (!Number.isInteger(maxLayers) || maxLayers < 1 || maxLayers > 200) {
+      throw httpError("maxLayers must be an integer between 1 and 200", 400);
+    }
+  }
+
+  const current = await probeCppEngine();
+  if (current.online) {
+    appendLog(`[${nowStamp()}] I n22_serve: already answering on ${CPP_URL}; not starting another`, "dim");
+    return { ok: true, alreadyRunning: true, managed: current.managed, ...current };
+  }
+  if (managedCppProc) throw httpError("Managed n22_serve process is already starting", 409);
+
+  if (!fs.existsSync(CPP_EXE)) throw httpError(`n22_serve executable not found at ${CPP_EXE}`, 404);
+  if (!fs.existsSync(CPP_CWD)) throw httpError(`n22_serve working directory not found: ${CPP_CWD}`, 404);
+
+  const args = buildCppArgs(maxLayers);
+  // A .js executable is treated as a Node stub (used for tests and node-based servers).
+  const isNodeScript = /\.(c|m)?js$/i.test(CPP_EXE);
+  const cmd = isNodeScript ? process.execPath : CPP_EXE;
+  const spawnArgs = isNodeScript ? [CPP_EXE, ...args] : args;
+
+  appendLog(`[${nowStamp()}] I n22_serve: starting ${CPP_EXE} ${args.join(" ")} (cwd=${CPP_CWD})`, "bright");
+
+  let earlyExitCode = null;
+  const lastErrLines = [];
+  let proc;
+  try {
+    proc = spawn(cmd, spawnArgs, { cwd: CPP_CWD, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (err) {
+    throw httpError(`Failed to spawn n22_serve: ${err.message}`, 500);
+  }
+  managedCppProc = proc;
+  cppLaunch = {
+    pid: proc.pid,
+    exe: CPP_EXE,
+    args,
+    cwd: CPP_CWD,
+    port: CPP_PORT,
+    maxLayers,
+    startedAt: new Date().toISOString()
+  };
+
+  const handleChunk = (chunk, isErr = false) => {
+    const lines = chunk.toString("utf8").split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
+    for (const line of lines) {
+      if (isErr) {
+        lastErrLines.push(line);
+        if (lastErrLines.length > 20) lastErrLines.shift();
+      }
+      const tone = /error|failed|fatal|abort/i.test(line)
+        ? "amber"
+        : /listen|ready|loaded|online/i.test(line)
+          ? "bright"
+          : "dim";
+      appendLog(`[${nowStamp()}] n22 ${line}`, tone);
+    }
+  };
+
+  proc.stdout.on("data", (c) => handleChunk(c, false));
+  proc.stderr.on("data", (c) => handleChunk(c, true));
+  proc.on("error", (err) => {
+    earlyExitCode = -1;
+    lastErrLines.push(err.message);
+    appendLog(`[${nowStamp()}] W n22_serve spawn error: ${err.message}`, "amber");
+  });
+  proc.on("exit", (code) => {
+    earlyExitCode = code;
+    if (managedCppProc === proc) {
+      managedCppProc = null;
+      cppLaunch = null;
+    }
+    appendLog(`[${nowStamp()}] W n22_serve exited with code ${code}`, "amber");
+    probeCppEngine().catch(() => {});
+  });
+
+  const deadline = Date.now() + CPP_START_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (earlyExitCode !== null) {
+      throw httpError(
+        `n22_serve exited early (code ${earlyExitCode}): ${lastErrLines.slice(-4).join(" | ")}`,
+        500
+      );
+    }
+    const state = await probeCppEngine();
+    if (state.online) {
+      appendLog(`[${nowStamp()}] I n22_serve: online at ${state.url} (pid ${proc.pid})`, "bright");
+      return { ok: true, managed: true, pid: proc.pid, args, launch: cppLaunch, ...state };
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+
+  throw httpError(
+    `Timed out after ${CPP_START_TIMEOUT_MS} ms waiting for n22_serve on ${CPP_URL}. The process may still be loading; check the log or stop it.`,
+    504
+  );
+}
+
+async function stopCppEngine() {
+  if (!managedCppProc) {
+    return { ok: false, message: "No dashboard-managed n22_serve process is running" };
+  }
+  const pid = managedCppProc.pid;
+  try {
+    managedCppProc.kill();
+  } catch {}
+  managedCppProc = null;
+  cppLaunch = null;
+  appendLog(`[${nowStamp()}] I n22_serve: stopping managed process (pid ${pid})`, "dim");
+
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const st = await probeCppEngine();
+    if (!st.online) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  if (cppState.online) {
+    appendLog(`[${nowStamp()}] W n22_serve: still answering on ${CPP_URL} after stop request`, "amber");
+  }
+  return { ok: true, pid, online: cppState.online, state: cppState };
 }
 
 function hasLocalIp(targetIp) {
@@ -1321,6 +1488,17 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/cpp/status" && method === "GET") {
       const cpp = await probeCppEngine();
       return sendJson(res, cpp);
+    }
+
+    if (pathname === "/api/cpp/start" && method === "POST") {
+      const body = await readJsonBody(req);
+      const result = await startCppEngine(body || {});
+      return sendJson(res, result);
+    }
+
+    if (pathname === "/api/cpp/stop" && method === "POST") {
+      const result = await stopCppEngine();
+      return sendJson(res, result);
     }
 
     if (pathname === "/api/models" && method === "GET") {
