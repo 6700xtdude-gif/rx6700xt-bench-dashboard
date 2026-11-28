@@ -99,6 +99,7 @@
         <div class="flex flex-wrap items-center gap-3 text-[11px]">
           <button id="routerBadge" type="button" class="text-amber hover:underline cursor-pointer" title="Click to start llama.cpp router">ROUTER:CHECKING</button>
           <span id="cppBadge" class="text-dim" title="6700XT.cpp OpenAI-compatible server (n22_serve.exe) on http://127.0.0.1:8199">N22:CHECKING</span>
+          <button id="smokeBadge" type="button" class="text-dim hover:text-[#00ff41] hover:underline cursor-pointer" title="First Light smoke test: 32 tokens, temp=0, streamed reply; logs only, never writes a benchmark row">[FIRST LIGHT]</button>
           <span id="runStateBadge" class="text-matrix">● CONNECTING</span>
           <a href="/troglodyte" class="text-dim hover:text-[#00ff41] hover:underline">[TROGLODYTE]</a>
           <span id="topClock" class="text-dim">00:00:00</span>
@@ -361,6 +362,21 @@
       if (m) {
         document.getElementById('logLiveTps').textContent = `tg = ${m[1]} t/s · tg_3s = ${m[2]} t/s`;
       }
+      return div;
+    }
+
+    let smokeLogEl = null;
+    function setSmokeLine(line, tone = 'main') {
+      const box = document.getElementById('serverLogOutput');
+      if (!box) return;
+      const cls = tone === 'bright' ? 'text-matrix' : tone === 'amber' ? 'text-amber' : tone === 'dim' ? 'text-dim' : 'text-main';
+      if (!smokeLogEl || !smokeLogEl.isConnected) {
+        smokeLogEl = appendServerLog(line, tone);
+      } else {
+        smokeLogEl.textContent = line;
+        smokeLogEl.className = cls + ' whitespace-pre-wrap break-all';
+      }
+      box.scrollTop = box.scrollHeight;
     }
 
     function appendPiMsg(sender, text, tone = 'main') {
@@ -685,6 +701,21 @@
       renderRouterAndState();
     }
 
+    async function runSmokeCmd() {
+      const btn = document.getElementById('smokeBadge');
+      const prev = btn.textContent;
+      btn.textContent = 'FL:RUNNING...';
+      btn.className = 'text-amber';
+      try {
+        const res = await apiJson('/api/cpp/smoke', { method: 'POST', body: '{}' });
+        appendPiMsg('pi', `First Light OK (${res.model}): ${res.nGen} tok · TTFT ${res.ttftMs} ms · ${res.tg} t/s\n"${res.text}"`);
+      } catch (err) {
+        appendPiMsg('pi', `First Light failed: ${err.message}`, 'amber');
+      }
+      btn.textContent = prev || '[FIRST LIGHT]';
+      btn.className = 'text-dim hover:text-[#00ff41] hover:underline cursor-pointer';
+    }
+
     async function runBenchmark() {
       if (isRunning) return;
       const m = getSelectedModel();
@@ -797,7 +828,7 @@
       const low = txt.toLowerCase();
 
       if (low === '/help' || low === 'help') {
-        appendPiMsg('pi', 'Slash commands: /run · /abort · /unload · /router · /n22 · /slots · /model · /quant · /engine · /ctx · /note <text> · /export · /clear\nFreeform text goes straight to Pi Agent 1.5.2 with live RX 6700 XT telemetry & selected run JSON.');
+        appendPiMsg('pi', 'Slash commands: /run · /abort · /unload · /router · /n22 · /smoke · /slots · /model · /quant · /engine · /ctx · /note <text> · /export · /clear\nFreeform text goes straight to Pi Agent 1.5.2 with live RX 6700 XT telemetry & selected run JSON.');
         return;
       }
       if (low === '/run' || low === 'run') { runBenchmark(); return; }
@@ -813,6 +844,7 @@
         else appendPiMsg('pi', 'n22_serve is running but was not started by the dashboard; stop it manually if needed.', 'amber');
         return;
       }
+      if (low === '/smoke' || low === '/firstlight') { runSmokeCmd(); return; }
       if (low === '/slots') {
         try {
           const s = await apiJson('/api/slots');
@@ -955,6 +987,21 @@
         cppState = JSON.parse(ev.data);
         renderRouterAndState();
       });
+
+      es.addEventListener('smoke_progress', (ev) => {
+        const d = JSON.parse(ev.data);
+        const ttft = d.ttftMs === null || d.ttftMs === undefined ? '--' : `${Math.round(d.ttftMs)} ms`;
+        setSmokeLine(`[${nowStamp()}] first-light: ${d.text}▌ | TTFT ${ttft} | ${Number(d.tg || 0).toFixed(1)} t/s`, 'main');
+      });
+
+      es.addEventListener('smoke_complete', (ev) => {
+        const d = JSON.parse(ev.data);
+        setSmokeLine(
+          `[${nowStamp()}] first-light: OK · ${d.nGen} tok · TTFT ${d.ttftMs} ms · ${Number(d.tg || 0).toFixed(2)} t/s · "${d.text}"`,
+          'bright'
+        );
+        smokeLogEl = null;
+      });
     }
 
     // Event wiring
@@ -967,6 +1014,8 @@
       else if (!cppState.online) startCppCmd();
       else appendPiMsg('pi', 'n22_serve is running but was not started by the dashboard; stop it manually if needed.', 'amber');
     });
+
+    document.getElementById('smokeBadge').addEventListener('click', () => runSmokeCmd());
 
     document.querySelectorAll('.fkey-item').forEach(el => {
       el.addEventListener('click', () => handleAction(el.getAttribute('data-action')));

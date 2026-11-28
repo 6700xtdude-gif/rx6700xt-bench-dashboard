@@ -351,6 +351,7 @@ probeRouter().catch(() => {});
 // 6700XT.cpp (n22_serve.exe) probing: /health first, then /v1/models for the served model id.
 let managedCppProc = null;
 let cppLaunch = null;
+let smokeActive = false;
 let cppState = {
   engine: CPP_ENGINE,
   url: CPP_URL,
@@ -652,6 +653,165 @@ async function stopCppEngine() {
   return { ok: true, pid, online: cppState.online, state: cppState };
 }
 
+// ---- First Light smoke test ------------------------------------------------------
+// One short streamed completion (max_tokens=32, temperature=0). Never touches the runs store.
+const CPP_SMOKE_PROMPT = "Reply with one short sentence confirming you are alive and ready.";
+const CPP_SMOKE_MAX_TOKENS = 32;
+
+async function runCppSmokeTest(opts = {}) {
+  if (smokeActive) throw httpError("A First Light smoke test is already running", 409);
+  if (activeBench) throw httpError("A benchmark is already running; wait for it to finish", 409);
+  smokeActive = true;
+  try {
+    return await runCppSmokeTestInner(opts);
+  } finally {
+    smokeActive = false;
+  }
+}
+
+async function runCppSmokeTestInner(opts = {}) {
+  const st = await probeCppEngine();
+  if (!st.online) {
+    throw httpError(
+      `6700XT.cpp (n22_serve.exe) is not reachable on ${CPP_URL}${st.lastError ? ` [${st.lastError}]` : ""}. Start n22 first.`,
+      503
+    );
+  }
+  if (!st.ready) {
+    throw httpError(
+      `6700XT.cpp reports busy=true (generation in flight); retry the smoke test once /health returns busy:false.`,
+      503
+    );
+  }
+
+  const modelId = st.loadedModelIds[0] || st.healthModel || "default";
+  const prompt = String(opts.prompt || CPP_SMOKE_PROMPT).slice(0, 500);
+  const maxTokens = CPP_SMOKE_MAX_TOKENS;
+  const t0 = performance.now();
+
+  appendLog(`[${nowStamp()}] I first-light: POST ${st.url}/v1/chat/completions (model=${modelId}, max_tokens=${maxTokens}, temp=0, stream)`, "bright");
+
+  try {
+    const ctrl = new AbortController();
+    const killer = setTimeout(() => ctrl.abort(), 60000);
+    try {
+      const res = await fetch(`${st.url}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: modelId,
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: maxTokens,
+          temperature: 0,
+          seed: 6700,
+          stream: true
+        }),
+        signal: ctrl.signal
+      });
+
+      if (!res.ok) {
+        const errTxt = await res.text();
+        throw httpError(`6700XT.cpp returned HTTP ${res.status}: ${errTxt.slice(0, 300)}`, 502);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let sseBuf = "";
+      let text = "";
+      let nGen = 0;
+      let ttftMs = null;
+      let firstTokenAt = null;
+      const tokenTimes = [];
+      let lastEmit = 0;
+
+      const emitProgress = (final = false) => {
+        const now = performance.now();
+        if (!final && now - lastEmit < 100) return;
+        lastEmit = now;
+        const genSec = firstTokenAt ? Math.max(0.05, (now - firstTokenAt) / 1000) : 0;
+        const tg = nGen > 1 ? (nGen - 1) / genSec : 0;
+        broadcastSSE(final ? "smoke_complete" : "smoke_progress", {
+          engine: CPP_ENGINE,
+          model: modelId,
+          text,
+          nGen,
+          ttftMs: ttftMs === null ? null : Math.round(ttftMs),
+          tg: Number(tg.toFixed(2)),
+          elapsedMs: Math.round(now - t0),
+          done: final
+        });
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseBuf += decoder.decode(value, { stream: true });
+        const parts = sseBuf.split(/\r?\n/);
+        sseBuf = parts.pop();
+
+        for (const rawLine of parts) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+
+          let chunk;
+          try { chunk = JSON.parse(payload); } catch { continue; }
+          const delta = chunk.choices?.[0]?.delta;
+          const piece = delta?.content ?? delta?.reasoning_content ?? "";
+          if (!piece) continue;
+
+          const now = performance.now();
+          if (firstTokenAt === null) {
+            firstTokenAt = now;
+            ttftMs = now - t0;
+          }
+          text += piece;
+          nGen += 1;
+          tokenTimes.push(now);
+          emitProgress(false);
+        }
+      }
+
+      clearTimeout(killer);
+      const endNow = performance.now();
+      const genSec = firstTokenAt ? Math.max(0.05, (endNow - firstTokenAt) / 1000) : 0;
+      const tg = nGen > 1 ? (nGen - 1) / genSec : 0;
+      const ttft = ttftMs === null ? Math.round(endNow - t0) : Math.round(ttftMs);
+      const cleanText = text.replace(/\s+/g, " ").trim();
+
+      emitProgress(true);
+      appendLog(
+        `[${nowStamp()}] I first-light: OK · ${nGen} tok · TTFT ${ttft} ms · ${tg.toFixed(2)} t/s · "${cleanText.slice(0, 220)}"`,
+        "bright"
+      );
+
+      return {
+        ok: true,
+        engine: CPP_ENGINE,
+        model: modelId,
+        prompt,
+        maxTokens,
+        text: cleanText,
+        nGen,
+        ttftMs: ttft,
+        tg: Number(tg.toFixed(2)),
+        elapsedMs: Math.round(endNow - t0),
+        stored: false
+      };
+    } catch (err) {
+      clearTimeout(killer);
+      if (err.name === "AbortError") {
+        throw httpError("First Light smoke test timed out after 60 s", 504);
+      }
+      throw err;
+    }
+  } catch (err) {
+    appendLog(`[${nowStamp()}] W first-light: ${err.message}`, "amber");
+    throw err;
+  }
+}
+
 function hasLocalIp(targetIp) {
   const ifaces = os.networkInterfaces();
   for (const entries of Object.values(ifaces)) {
@@ -849,6 +1009,11 @@ async function waitForUnloaded(routerUrl, timeoutMs = 4000) {
 async function runBenchmark(opts = {}) {
   if (activeBench) {
     const err = new Error("A benchmark run is already in progress");
+    err.statusCode = 409;
+    throw err;
+  }
+  if (smokeActive) {
+    const err = new Error("A First Light smoke test is running; wait for it to finish");
     err.statusCode = 409;
     throw err;
   }
@@ -1498,6 +1663,12 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/api/cpp/stop" && method === "POST") {
       const result = await stopCppEngine();
+      return sendJson(res, result);
+    }
+
+    if (pathname === "/api/cpp/smoke" && method === "POST") {
+      const body = await readJsonBody(req);
+      const result = await runCppSmokeTest(body || {});
       return sendJson(res, result);
     }
 

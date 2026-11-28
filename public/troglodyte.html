@@ -108,6 +108,10 @@
           <button id="stopCppBtn" type="button" class="hidden inline-flex items-center gap-1 rounded-none border border-[#ffb000]/60 bg-[#1a1200] px-2.5 py-0.5 text-[11px] font-medium text-[#ffb000] hover:bg-[#2a1d00] transition" title="Stop the dashboard-managed n22_serve.exe">
             Stop n22
           </button>
+          <button id="smokeCppBtn" type="button" class="inline-flex items-center gap-1 rounded-none border border-[#00ff41]/40 bg-[#020603] px-2.5 py-0.5 text-[11px] font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] transition" title="First Light: one 32-token, temp=0 streamed reply from n22_serve. Logs only — never writes a benchmark run.">
+            <i data-lucide="flame" class="w-3 h-3"></i>
+            First Light
+          </button>
           <button id="startRouterBtn" type="button" class="hidden inline-flex items-center gap-1 rounded-none border border-[#00ff41]/60 bg-[#0d3316] px-2.5 py-0.5 text-[11px] font-medium text-[#00ff41] hover:bg-[#144d23] transition">
             Start Router
           </button>
@@ -1364,6 +1368,27 @@
       }
     });
 
+    document.getElementById('smokeCppBtn').addEventListener('click', async () => {
+      if (!cppState.online) {
+        showToast('6700XT.cpp is offline — start n22 first', 'warn');
+        return;
+      }
+      const btn = document.getElementById('smokeCppBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<i data-lucide="flame" class="w-3 h-3"></i> Testing...';
+      if (window.lucide) lucide.createIcons();
+      try {
+        const res = await apiJson('/api/cpp/smoke', { method: 'POST', body: '{}' });
+        showToast(`First Light OK · ${res.nGen} tok · ${res.ttftMs} ms TTFT · ${res.tg} t/s`, 'success');
+      } catch (err) {
+        showToast(`First Light failed: ${err.message}`, 'warn');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i data-lucide="flame" class="w-3 h-3"></i> First Light';
+        if (window.lucide) lucide.createIcons();
+      }
+    });
+
     document.getElementById('runBenchBtn').addEventListener('click', async () => {
       if (isRunning) return;
       const modelId = document.getElementById('modelSelect').value;
@@ -1641,6 +1666,21 @@
         renderHeaderBadges();
         if (!selectedRunId && !isRunning) renderTelemetry(null);
       });
+
+      es.addEventListener('smoke_progress', (ev) => {
+        const d = JSON.parse(ev.data);
+        const ttft = d.ttftMs === null || d.ttftMs === undefined ? '--' : `${Math.round(d.ttftMs)} ms`;
+        setSmokeLine(`[${nowStamp()}] first-light: ${d.text}▌ | TTFT ${ttft} | ${Number(d.tg || 0).toFixed(1)} t/s`, 'main');
+      });
+
+      es.addEventListener('smoke_complete', (ev) => {
+        const d = JSON.parse(ev.data);
+        setSmokeLine(
+          `[${nowStamp()}] first-light: OK · ${d.nGen} tok · TTFT ${d.ttftMs} ms · ${Number(d.tg || 0).toFixed(2)} t/s · "${d.text}"`,
+          'bright'
+        );
+        smokeLogEl = null;
+      });
     }
 
     function engineProcName(engine) {
@@ -1653,7 +1693,7 @@
 
     function appendServerLog(line, tone = 'main') {
       const box = document.getElementById('serverLogOutput');
-      if (!box) return;
+      if (!box) return null;
       const div = document.createElement('div');
       const cls = tone === 'bright'
         ? 'text-[#00ff41]'
@@ -1672,6 +1712,27 @@
       if (m) {
         document.getElementById('logLiveTps').textContent = `tg = ${m[1]} t/s · tg_3s = ${m[2]} t/s`;
       }
+      return div;
+    }
+
+    let smokeLogEl = null;
+    function setSmokeLine(line, tone = 'main') {
+      const box = document.getElementById('serverLogOutput');
+      if (!box) return;
+      const cls = tone === 'bright'
+        ? 'text-[#00ff41]'
+        : tone === 'amber'
+        ? 'text-[#ffb000]'
+        : tone === 'dim'
+        ? 'text-[#2ea043]'
+        : 'text-[#4ade80]';
+      if (!smokeLogEl || !smokeLogEl.isConnected) {
+        smokeLogEl = appendServerLog(line, tone);
+      } else {
+        smokeLogEl.textContent = line;
+        smokeLogEl.className = `${cls} whitespace-pre-wrap break-all`;
+      }
+      if (box) box.scrollTop = box.scrollHeight;
     }
 
     function renderPiSession(sess) {
