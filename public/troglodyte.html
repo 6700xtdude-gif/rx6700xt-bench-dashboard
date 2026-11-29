@@ -136,6 +136,11 @@
           <i data-lucide="download" class="w-3.5 h-3.5 text-[#2ea043]"></i>
           Export CSV
         </button>
+        <input id="vramCsvInput" type="file" accept=".csv" class="hidden" />
+        <button id="loadVramCsvBtn" type="button" class="inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#050d06] px-3 py-1.5 text-xs font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] hover:bg-[#0a2410] transition" title="Load a residency probe CSV (timestamp,dedicated_gib,shared_gib) into the offline VRAM replay panel. Read-only: it never touches saved runs.">
+          <i data-lucide="activity" class="w-3.5 h-3.5 text-[#2ea043]"></i>
+          Load VRAM CSV
+        </button>
         <button id="exportJsonBtn" type="button" class="inline-flex items-center gap-1.5 rounded-none border border-[#134220] bg-[#050d06] px-3 py-1.5 text-xs font-medium text-[#4ade80] hover:border-[#00ff41] hover:text-[#00ff41] hover:bg-[#0a2410] transition">
           <i data-lucide="file-json" class="w-3.5 h-3.5 text-[#2ea043]"></i>
           JSON
@@ -443,6 +448,21 @@
           <canvas id="graphSysRam" class="w-full h-14 block bg-[#020603] border border-[#134220]"></canvas>
           <div class="text-[10px] text-[#2ea043] font-mono-num">64 GB DDR4-3200 · <span id="gaugeSysRamFreeVal">--</span> GB free</div>
         </div>
+
+        <div class="pane-inner rounded-none p-2.5 space-y-1.5 sm:col-span-2 lg:col-span-4">
+          <div class="flex flex-wrap items-center justify-between text-xs gap-2">
+            <span class="text-[#4ade80]">VRAM CSV Replay (offline residency trace)</span>
+            <div class="flex items-baseline gap-2 font-mono-num">
+              <span class="text-[10px] text-[#ffb000]">GATE 11.5 GiB</span>
+              <span id="vramReplayState" class="font-semibold text-[#2ea043]">No file</span>
+            </div>
+          </div>
+          <div class="relative h-44">
+            <canvas id="graphVramReplay" class="absolute inset-0 w-full h-full block bg-[#020603] border border-[#134220]"></canvas>
+          </div>
+          <div id="vramReplaySummary" class="text-[10px] text-[#2ea043] font-mono-num">No trace loaded. Click Load VRAM CSV to plot a benchmark run.</div>
+          <div class="text-[10px] text-[#2ea043] font-mono-num">timestamp,dedicated_gib,shared_gib | 2 s samples | amber dashed line = 11.5 GiB Windows headroom limit</div>
+        </div>
       </div>
     </section>
 
@@ -580,6 +600,9 @@
     let isRunning = false;
     let piBusy = false;
     let throughputChart = null;
+    let vramReplayChart = null;
+    const VRAM_REPLAY_HEADROOM_GIB = 11.5;
+    const VRAM_REPLAY_SHARED_LIMIT_GIB = 0.15;
     let liveHw = {
       vramUsedGb: 0.6, sharedGb: 0, gpuUtil: 0, memUtil: 0, gfxClk: 0, memClk: 0,
       gpuTemp: 0, hotspotTemp: 0, boardPower: 0, gfxPower: 0,
@@ -1263,6 +1286,182 @@
       });
     }
 
+    function parseVramCsvNumber(cell) {
+      const raw = String(cell === null || cell === undefined ? '' : cell).replace(/\uFEFF/g, '').trim();
+      if (!raw) return NaN;
+      const lower = raw.toLowerCase();
+      if (lower === 'none' || lower === 'nan' || lower === 'null' || lower === '--') return NaN;
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : NaN;
+    }
+
+    function parseVramCsv(text) {
+      const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+      const samples = [];
+      let headerMap = null;
+      let skipped = 0;
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        const cells = line.split(',').map(c => c.trim());
+
+        if (!headerMap) {
+          if (!Number.isFinite(parseVramCsvNumber(cells[0]))) {
+            const names = cells.map(c => c.replace(/["']/g, '').toLowerCase());
+            const iT = names.indexOf('timestamp');
+            const iD = names.indexOf('dedicated_gib');
+            const iS = names.indexOf('shared_gib');
+            if (iT === -1 || iD === -1 || iS === -1) {
+              throw new Error(`not a VRAM residency CSV (header "${cells.join(',')}"); expected timestamp,dedicated_gib,shared_gib in GiB`);
+            }
+            headerMap = { t: iT, d: iD, s: iS };
+            continue;
+          }
+          headerMap = { t: 0, d: 1, s: 2 };
+        }
+
+        const t = parseVramCsvNumber(cells[headerMap.t]);
+        if (!Number.isFinite(t)) { skipped += 1; continue; }
+        samples.push({
+          t,
+          dedicated: parseVramCsvNumber(cells[headerMap.d]),
+          shared: parseVramCsvNumber(cells[headerMap.s])
+        });
+      }
+
+      if (!samples.length) {
+        throw new Error('no numeric samples found; expected rows like 1795940369.36,11.621,3.731');
+      }
+      samples.sort((a, b) => a.t - b.t);
+      return { samples, skipped };
+    }
+
+    function renderReplayChart(samples, meta = {}) {
+      const canvas = document.getElementById('graphVramReplay');
+      if (!canvas || !samples || !samples.length) return;
+
+      const t0 = samples[0].t;
+      const rel = samples.map(s => ({
+        x: Number((s.t - t0).toFixed(3)),
+        dedicated: s.dedicated,
+        shared: s.shared
+      }));
+
+      let peakDedicated = NaN;
+      let peakShared = NaN;
+      for (const s of samples) {
+        if (Number.isFinite(s.dedicated) && (!Number.isFinite(peakDedicated) || s.dedicated > peakDedicated)) peakDedicated = s.dedicated;
+        if (Number.isFinite(s.shared) && (!Number.isFinite(peakShared) || s.shared > peakShared)) peakShared = s.shared;
+      }
+      const durationSec = samples[samples.length - 1].t - t0;
+      const pass = Number.isFinite(peakDedicated) && Number.isFinite(peakShared) &&
+        peakDedicated <= VRAM_REPLAY_HEADROOM_GIB && peakShared <= VRAM_REPLAY_SHARED_LIMIT_GIB;
+
+      if (vramReplayChart) { vramReplayChart.destroy(); vramReplayChart = null; }
+
+      vramReplayChart = new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          datasets: [
+            {
+              label: 'Dedicated GiB',
+              data: rel.map(p => ({ x: p.x, y: Number.isFinite(p.dedicated) ? p.dedicated : null })),
+              borderColor: '#4ade80',
+              backgroundColor: 'rgba(74, 222, 128, 0.10)',
+              borderWidth: 1.5,
+              pointRadius: rel.length < 3 ? 2.5 : 0,
+              tension: 0.15,
+              yAxisID: 'y',
+              spanGaps: false
+            },
+            {
+              label: 'Shared GiB',
+              data: rel.map(p => ({ x: p.x, y: Number.isFinite(p.shared) ? p.shared : null })),
+              borderColor: '#ffb000',
+              borderWidth: 1.25,
+              pointRadius: rel.length < 3 ? 2.5 : 0,
+              tension: 0.15,
+              yAxisID: 'y1',
+              spanGaps: false
+            },
+            {
+              label: 'Headroom gate',
+              data: rel.map(p => ({ x: p.x, y: VRAM_REPLAY_HEADROOM_GIB })),
+              borderColor: '#ffb000',
+              borderWidth: 1,
+              borderDash: [4, 4],
+              pointRadius: 0,
+              fill: false,
+              yAxisID: 'y'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: {
+              display: true,
+              labels: { color: '#4ade80', boxWidth: 8, boxHeight: 8, font: { family: 'JetBrains Mono', size: 9 } }
+            },
+            tooltip: {
+              backgroundColor: '#030804',
+              borderColor: '#134220',
+              borderWidth: 1,
+              titleColor: '#00ff41',
+              bodyColor: '#4ade80',
+              callbacks: {
+                title: items => `t+${items[0].parsed.x}s`,
+                label: item => item.parsed.y === null ? `${item.dataset.label}: gap` : `${item.dataset.label}: ${item.parsed.y.toFixed(3)} GiB`
+              }
+            }
+          },
+          scales: {
+            x: {
+              type: 'linear',
+              title: { display: true, text: 'elapsed seconds', color: '#2ea043', font: { family: 'JetBrains Mono', size: 9 } },
+              ticks: { color: '#2ea043', maxTicksLimit: 10, font: { family: 'JetBrains Mono', size: 9 } },
+              grid: { color: 'rgba(19, 66, 32, 0.45)' }
+            },
+            y: {
+              position: 'left',
+              suggestedMin: 0,
+              suggestedMax: 12,
+              title: { display: true, text: 'dedicated GiB', color: '#4ade80', font: { family: 'JetBrains Mono', size: 9 } },
+              ticks: { color: '#2ea043', font: { family: 'JetBrains Mono', size: 9 } },
+              grid: { color: 'rgba(19, 66, 32, 0.45)' }
+            },
+            y1: {
+              position: 'right',
+              suggestedMin: 0,
+              title: { display: true, text: 'shared GiB', color: '#ffb000', font: { family: 'JetBrains Mono', size: 9 } },
+              ticks: { color: '#ffb000', font: { family: 'JetBrains Mono', size: 9 } },
+              grid: { display: false }
+            }
+          }
+        }
+      });
+
+      const fmt = v => (Number.isFinite(v) ? v.toFixed(2) : '--');
+      const stateEl = document.getElementById('vramReplayState');
+      const summaryEl = document.getElementById('vramReplaySummary');
+      if (stateEl) {
+        stateEl.textContent = pass ? 'PASS' : 'FAIL';
+        stateEl.className = pass
+          ? 'font-semibold font-mono-num text-[#00ff41]'
+          : 'font-semibold font-mono-num text-[#ff4a4a]';
+      }
+      if (summaryEl) {
+        summaryEl.className = 'text-[10px] text-[#2ea043] font-mono-num';
+        const name = meta.file ? `${meta.file} | ` : '';
+        const skippedNote = meta.skipped ? ` | ${meta.skipped} bad rows skipped` : '';
+        summaryEl.textContent = `${name}peak dedicated ${fmt(peakDedicated)} GiB | peak shared ${fmt(peakShared)} GiB | ${samples.length} samples | ${durationSec.toFixed(1)} s | ${pass ? 'PASS' : 'FAIL'} (dedicated <= 11.5 && shared <= 0.15)${skippedNote}`;
+      }
+    }
+
     function renderTable() {
       const q = document.getElementById('searchInput').value.trim().toLowerCase();
       const eng = document.getElementById('filterEngine').value;
@@ -1492,6 +1691,34 @@
           showToast(`Imported ${res.count} runs`, 'success');
         } catch (err) {
           showToast(`Import failed: ${err.message}`, 'warn');
+        }
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    });
+
+    document.getElementById('loadVramCsvBtn').addEventListener('click', () => document.getElementById('vramCsvInput').click());
+    document.getElementById('vramCsvInput').addEventListener('change', (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const stateEl = document.getElementById('vramReplayState');
+        const summaryEl = document.getElementById('vramReplaySummary');
+        try {
+          const parsed = parseVramCsv(reader.result);
+          renderReplayChart(parsed.samples, { file: file.name, skipped: parsed.skipped });
+          showToast(`Loaded ${parsed.samples.length} VRAM samples from ${file.name}`, 'success');
+        } catch (err) {
+          if (vramReplayChart) { vramReplayChart.destroy(); vramReplayChart = null; }
+          if (stateEl) {
+            stateEl.textContent = 'Bad file';
+            stateEl.className = 'font-semibold font-mono-num text-[#ff4a4a]';
+          }
+          if (summaryEl) {
+            summaryEl.className = 'text-[10px] text-[#ff4a4a] font-mono-num';
+            summaryEl.textContent = `Could not read ${file.name}: ${err.message}`;
+          }
+          showToast(`VRAM CSV load failed: ${err.message}`, 'warn');
         }
         e.target.value = '';
       };
